@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 'use strict';
 
 var KEYS = {1: 85, 2: 24, 3: 25, 4: 164, 5: 19, 6: 20, 7: 21, 8: 22,
