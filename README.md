@@ -94,4 +94,12 @@ See [TESTING.md](TESTING.md) for what was verified with the SDK emulator and wha
 
 Roadmap: record real-device compatibility across players and audio paths, validate the official companion on GrapheneOS, and evaluate TV Remote’s optional upstream authentication. Consider a sleep control only if testing shows a reliable command with a deliberate confirmation.
 
-Shield Remote is released under the [MIT License](LICENSE). Nvidia Shield and Pebble are named for compatibility. This project is independent of Nvidia, Core Devices, and TV Remote.
+Nvidia Shield and Pebble are named for compatibility. This project is independent of Nvidia, Core Devices, and TV Remote.
+
+## License
+
+The original code in this revision is licensed under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`).
+
+**Earlier versions:** The initial commit (`bd96120`) used MIT. Tags `v0.1.0` and `v0.1.1` contain a GPLv3 license file but name MIT in the README and package metadata. In `v0.2.0` the license file and package metadata agree on GPLv3 only. The [original MIT notice](docs/historical-MIT.txt) is preserved for those earlier copies. Rights already granted under MIT remain in effect.
+
+The Pebble SDK JavaScript module `_pkjs_shared_additions.js` bundled in the watch package (Copyright 2024 Google LLC) is licensed separately under [Apache-2.0](docs/Apache-2.0.txt). Keep this notice and the Apache license with the package.
