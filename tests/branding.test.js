@@ -7,7 +7,7 @@ const settingsPage = require('../src/pkjs/settings');
 
 test('release metadata identifies Pebble TV Remote without changing its package identity', () => {
   assert.equal(packageJson.name, 'shield-remote-pebble');
-  assert.equal(packageJson.version, '0.4.0');
+  assert.equal(packageJson.version, '0.5.0');
   assert.equal(packageJson.pebble.displayName, 'Pebble TV Remote');
   assert.equal(packageJson.pebble.uuid, '1dd12196-358a-4b5f-bc93-83e7e9315b48');
 });
@@ -31,6 +31,5 @@ test('watch-facing status text identifies Pebble TV Remote and the Android TV de
   assert.match(source, /TV ADB disconnected/);
   assert.match(source, /Pebble TV Remote/);
   assert.match(source, /Select TV/);
-  assert.match(source, /TV selected/);
   assert.doesNotMatch(source, /Shield/);
 });

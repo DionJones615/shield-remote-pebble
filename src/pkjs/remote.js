@@ -2,7 +2,7 @@
 'use strict';
 
 var KEYS = {1: 85, 2: 24, 3: 25, 4: 164, 5: 19, 6: 20, 7: 21, 8: 22,
-  9: 23, 10: 4, 11: 3, 12: 89, 13: 90};
+  9: 23, 10: 4, 11: 3, 12: 89, 13: 90, 14: 26};
 var APPS = [
   {id: 1, name: 'Kodi', package: 'org.xbmc.kodi'},
   {id: 2, name: 'Netflix', package: 'com.netflix.ninja'},

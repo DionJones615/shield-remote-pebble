@@ -115,7 +115,7 @@ Pebble.addEventListener('appmessage', function (event) {
     var message = {RequestId: id, Result: result.code};
     if (action === 0) message.Foreground = result.app || '';
     tellWatch(message);
-    if (result.code === STATUS.online && (action === 11 || action >= 101)) {
+    if (result.code === STATUS.online && (action === 11 || action === 14 || action >= 101)) {
       var lastProbe = backgroundProbe;
       setTimeout(function () {
         if (generation === revision && lastProbe === backgroundProbe) probe();

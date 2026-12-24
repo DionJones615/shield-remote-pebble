@@ -74,3 +74,22 @@ The UI was consolidated into one icon-only remote with exactly two scroll stops.
 ![Top stop](docs/screenshots/media.png)
 ![Bottom stop](docs/screenshots/video.png)
 ![TV picker](docs/screenshots/tvs.png)
+
+## Full-bleed two-stop remote with Power and popover (v0.5.0), verified 2026-12-24
+
+The remote is now full-bleed with a fixed 48 px header: Back at top-left, the active TV's name centred between the top buttons (tapping it opens the TV picker), and Power at top-right. The top stop is the donut wheel plus Mute bottom-left and Home bottom-right. The bottom stop is Play/Pause, Rewind/Forward, More and a full-height vertical volume rocker. There is no footer or permanent status line: errors and status changes use a temporary non-blocking popover (184×44, about 2.2 s, tap to dismiss). Successful commands pulse once (`vibes_short_pulse()`) and show no success toast. The whole remote page is mapped to zone actions with no dead tap areas; menu rows grew to 56 px to fill the former footer space.
+
+| Check | Result |
+| --- | --- |
+| `node --test` | 36 passed. Static checks cover the fixed header/zone geometry, full-bleed rect tiling (no gaps), TV-name zone → `OPEN_TVS`, Power zone → `TV_POWER`, popover helpers, absence of footer/status chrome, and a single `vibes_short_pulse()` in the command-success branch. JS tests cover action 14 → `POST /api/key/26`, unchanged keys 1–13, and the companion's 650 ms state probe after power. |
+| Build | `pebble build` produced `build/shield-remote-pebble.pbw` (v0.5.0) with Pebble Tool 5.3.0 / SDK 4.44 and no watchapp source warnings. |
+| Top stop (emulator) | Fixed header: Back, `Master bedroom` (adaptive 14 px font fits the 104 px name zone), Power. Full-bleed donut band; Mute bottom-left and Home bottom-right with full-width hit zones. No footer or status line. |
+| Bottom stop (emulator) | Header stayed fixed while scrolling. Full-bleed Play/Pause, Rewind/Forward, More and right-hand volume ±; all controls reach the screen edges with no clipping. |
+| Success/no-toast and popover (emulator) | With mock fixtures, a successful SELECT sent `POST /api/key/23` and showed no success toast (before/after screenshots identical); stopping the active mock and pressing SELECT produced the temporary `Result unknown` popover, which auto-dismissed. Startup/status changes use the same notice path (`sync_status_notice`). |
+| Watch rollout | Installed the v0.5.0 PBW on the Pebble Time 2 over the LAN Developer Connection; the watch screenshot shows `Living Room TV` in the fixed header with the full-bleed top stop, and the three-TV settings were preserved. |
+| Haptics | Source/unit verified only: one `vibes_short_pulse()` call in the acknowledged-command success branch, none on failures. The emulator cannot exercise the vibration motor; physical watch check pending. |
+| Touch and Power | Touch zone mapping and the Power key route are unit/source verified; the emulator cannot inject Time 2 touch events. Physical checks (tap every header/content zone, Power toggles the display, feel the success pulse, popover tap/auto-hide) are left for the physical watch. |
+
+![Top stop](docs/screenshots/media.png)
+![Bottom stop](docs/screenshots/video.png)
+![TV picker](docs/screenshots/tvs.png)

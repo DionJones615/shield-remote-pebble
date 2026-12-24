@@ -23,7 +23,7 @@ function customConfig() {
   return settings;
 }
 
-function companion(initialStorage, request) {
+function companion(initialStorage, request, timers) {
   const handlers = {};
   const replies = [];
   const writes = [];
@@ -33,7 +33,9 @@ function companion(initialStorage, request) {
     require: name => name === './remote' ? {...remote, request} : settingsPage,
     Pebble: {addEventListener: (name, handler) => { handlers[name] = handler; }, sendAppMessage: message => replies.push(message), openURL() {}},
     localStorage: {getItem: key => data.has(key) ? data.get(key) : null, setItem: (key, value) => { data.set(key, value); writes.push([key, value]); }},
-    XMLHttpRequest: function () {}, setTimeout: () => 1, clearTimeout() {}
+    XMLHttpRequest: function () {},
+    setTimeout: timers && timers.setTimeout ? timers.setTimeout : () => 1,
+    clearTimeout: timers && timers.clearTimeout ? timers.clearTimeout : () => {}
   });
   return {handlers, replies, writes, data};
 }
@@ -247,6 +249,13 @@ test('routes enabled builtin and custom app IDs only to encoded package launch U
   assert.equal(remote.route(113, settings), null);
 });
 
+test('maps the power action to KEYCODE_POWER without changing the existing keys', () => {
+  const settings = multiConfig();
+  assert.deepEqual(remote.route(14, settings), {method: 'POST', path: '/api/key/26'});
+  assert.deepEqual(remote.route(1, settings), {method: 'POST', path: '/api/key/85'});
+  assert.deepEqual(remote.route(13, settings), {method: 'POST', path: '/api/key/90'});
+});
+
 test('packs enabled labels and stable IDs within the 256 byte AppMessage inbox budget', () => {
   const settings = customConfig();
   assert.equal(remote.wireShortcuts(settings), '3:YouTube;1:Kodi;2:Netflix;9:Jellyfin');
@@ -291,35 +300,63 @@ test('watch protocol has bounded TV storage, parsers and an enlarged AppMessage 
   assert.ok(keys.includes('Tvs') && keys.includes('ActiveTv'));
 });
 
-test('watch exposes one scrollable icon remote with a donut wheel above the fold', () => {
+test('watch exposes a full-bleed icon remote with header zones, popover and success haptics', () => {
   const source = fs.readFileSync(require.resolve('../src/c/shield-remote-pebble.c'), 'utf8');
   assert.match(source, /typedef enum \{ REMOTE, MORE, APPS, TVS \} Page;/);
-  assert.match(source, /typedef enum \{\s*ICON_UP, ICON_DOWN, ICON_LEFT, ICON_RIGHT, ICON_BACK, ICON_HOME, ICON_MUTE,/);
+  assert.match(source, /typedef enum \{\s*ICON_UP, ICON_DOWN, ICON_LEFT, ICON_RIGHT, ICON_BACK, ICON_HOME, ICON_POWER, ICON_MUTE,/);
+  assert.match(source, /case ICON_POWER:/);
+  assert.match(source, /TV_POWER/);
   assert.match(source, /static void draw_icon/);
   assert.match(source, /static void draw_remote/);
-  assert.match(source, /static void draw_wheel/);
-  assert.match(source, /static bool wheel_action/);
-  assert.match(source, /text\(ctx, "OK", FONT_KEY_GOTHIC_18_BOLD/);
+  assert.match(source, /static void draw_notice/);
+  assert.match(source, /static void notice_show/);
+  assert.match(source, /static void sync_status_notice/);
+  assert.match(source, /static void set_feedback/);
+  assert.match(source, /static Action dpad_action/);
+  assert.match(source, /static Action remote_action_at/);
+  assert.match(source, /static Action header_action_at/);
+  assert.match(source, /static const Item MORE_ITEMS/);
   assert.match(source, /"TVs", OPEN_TVS, ICON_TV/);
+  assert.match(source, /text\(ctx, "OK", FONT_KEY_GOTHIC_18_BOLD/);
+  assert.match(source, /AppTimer \*notice_timer/);
+  assert.match(source, /NOTICE_MS 2200/);
+  assert.match(source, /if \(notice_active\)/);
+  assert.match(source, /notice_hide\(\)/);
 
   const remote = source.slice(source.indexOf('static void draw_remote'), source.indexOf('static int item_count'));
-  for (const icon of ['ICON_BACK', 'ICON_MUTE', 'ICON_VOL_UP', 'ICON_VOL_DOWN', 'ICON_PLAY_PAUSE',
+  for (const icon of ['ICON_MUTE', 'ICON_HOME', 'ICON_VOL_UP', 'ICON_VOL_DOWN', 'ICON_PLAY_PAUSE',
     'ICON_REWIND', 'ICON_FORWARD', 'ICON_MORE']) assert.ok(remote.includes(icon), icon);
-  for (const action of ['TV_BACK', 'TV_HOME', 'MUTE', 'VOLUME_UP', 'VOLUME_DOWN', 'PLAY_PAUSE',
-    'REWIND', 'FAST_FORWARD', 'OPEN_MORE']) assert.ok(remote.includes('), ' + action + ');'), action);
-  assert.match(remote, /VOL_HALF/);
-  assert.match(remote, /TRANSPORT_W \/ 2/);
-  assert.match(source, /add_hit\(GRect\(VOL_X, VOL_Y, VOL_W, VOL_HALF\), VOLUME_UP\)/);
-  assert.match(source, /add_hit\(GRect\(mid_x, TRANSPORT_Y, TRANSPORT_W \/ 2, TRANSPORT_H\), FAST_FORWARD\)/);
+  assert.doesNotMatch(remote, /add_hit/);
+  assert.match(source, /graphics_fill_radial/);
 
-  const wheel = source.slice(source.indexOf('static bool wheel_action'), source.indexOf('static void draw_remote'));
-  assert.match(wheel, /if \(d2 <= WHEEL_INNER \* WHEEL_INNER\)/);
+  const header = source.slice(source.indexOf('static void draw_chrome'), source.indexOf('static void draw_content'));
+  assert.match(header, /ICON_BACK/);
+  assert.match(header, /ICON_POWER/);
+  assert.match(header, /title\(\)/);
+  assert.doesNotMatch(header, /connection_text|feedback/);
+  const headerMap = source.slice(source.indexOf('static Action header_action_at'), source.indexOf('static void draw_remote'));
+  assert.match(headerMap, /TV_BACK/);
+  assert.match(headerMap, /OPEN_TVS/);
+  assert.match(headerMap, /TV_POWER/);
+
+  const wheel = source.slice(source.indexOf('static Action dpad_action'), source.indexOf('static Action remote_action_at'));
+  assert.match(wheel, /d2 <= WHEEL_INNER \* WHEEL_INNER/);
   assert.match(wheel, /TV_OK/);
   assert.match(wheel, /TV_UP/);
   assert.match(wheel, /TV_DOWN/);
   assert.match(wheel, /TV_LEFT/);
   assert.match(wheel, /TV_RIGHT/);
-  assert.match(source, /graphics_fill_radial/);
+  assert.doesNotMatch(wheel, /return false|WHEEL_OUTER/);
+
+  const zones = source.slice(source.indexOf('static Action remote_action_at'), source.indexOf('static Action header_action_at'));
+  assert.doesNotMatch(zones, /return false/);
+  for (const token of ['MUTE', 'TV_HOME', 'VOLUME_UP', 'VOLUME_DOWN', 'PLAY_PAUSE', 'REWIND', 'FAST_FORWARD', 'OPEN_MORE', 'dpad_action']) {
+    assert.ok(zones.includes(token), token);
+  }
+
+  assert.doesNotMatch(source, /FOOTER_H/);
+  assert.doesNotMatch(source, /CORNER_SIZE/);
+  assert.doesNotMatch(source, /wheel_action/);
   assert.match(source, /layer_set_clips\(content_layer, true\)/);
   assert.match(source, /window_single_click_subscribe\(BUTTON_ID_UP, up_click\)/);
   assert.match(source, /window_single_click_subscribe\(BUTTON_ID_DOWN, down_click\)/);
@@ -334,6 +371,11 @@ test('watch exposes one scrollable icon remote with a donut wheel above the fold
   assert.doesNotMatch(source, /OPEN_NAV|OPEN_VIDEO|draw_navigation|draw_video/);
   assert.doesNotMatch(source, /abs\(dx\) >= 30/);
 
+  const pulses = source.match(/vibes_short_pulse\(\)/g) || [];
+  assert.equal(pulses.length, 1);
+  assert.match(source, /if \(code == ONLINE \|\| \(refresh && code == ASLEEP\)\) \{\s+vibes_short_pulse\(\);\s+next_command\(\);/);
+  assert.doesNotMatch(source, /"Status updated"|"Command sent"|"TV selected"|"Sending…"|"Checking…"/);
+
   const values = {};
   for (const line of source.split('\n')) {
     const m = line.match(/^#define (\w+) (.+)$/);
@@ -343,35 +385,44 @@ test('watch exposes one scrollable icon remote with a donut wheel above the fold
       values[m[1]] = Function(...args, 'return (' + m[2] + ');')(...args.map(k => values[k]));
     } catch (error) { /* non-numeric define */ }
   }
-  assert.equal(values.VIEWPORT_H, 156);
-  assert.equal(values.BOTTOM_Y, values.VIEWPORT_H);
+  assert.equal(values.HEADER_H, 48);
+  assert.equal(values.VIEWPORT_Y, values.HEADER_H);
+  assert.equal(values.VIEWPORT_H, 180);
   assert.equal(values.REMOTE_CONTENT_H, 2 * values.VIEWPORT_H);
-  assert.ok(Math.hypot(values.WHEEL_CX - (values.BACK_X + values.CORNER_SIZE),
-    values.WHEEL_CY - (values.BACK_Y + values.CORNER_SIZE)) > values.WHEEL_OUTER);
-  assert.ok(Math.hypot(values.HOME_X - values.WHEEL_CX,
-    values.WHEEL_CY - (values.HOME_Y + values.CORNER_SIZE)) > values.WHEEL_OUTER);
-  assert.ok(values.HOME_X + values.CORNER_SIZE <= 200);
-  assert.ok(values.BACK_Y + values.CORNER_SIZE <= values.VIEWPORT_H);
-  assert.ok(values.HOME_Y + values.CORNER_SIZE <= values.VIEWPORT_H);
+  assert.equal(values.BOTTOM_STOP_Y, values.VIEWPORT_H);
+  assert.equal(values.BACK_X + values.BACK_W, values.TITLE_X);
+  assert.equal(values.TITLE_X + values.TITLE_W, values.POWER_X);
+  assert.equal(values.POWER_X + values.POWER_W, values.SCREEN_W);
+  assert.equal(values.BACK_H, values.HEADER_H);
+  assert.equal(values.POWER_H, values.HEADER_H);
+  assert.equal(values.MUTE_X, 0);
+  assert.equal(values.HOME_X + values.HOME_W, values.SCREEN_W);
+  assert.equal(values.DPAD_H, values.MUTE_Y);
+  assert.equal(values.MUTE_Y + values.MUTE_H, values.VIEWPORT_H);
+  assert.ok(values.MUTE_H >= 44 && values.HOME_H >= 44);
   assert.ok(values.WHEEL_CY - values.WHEEL_OUTER >= 0);
   assert.ok(values.WHEEL_CY + values.WHEEL_OUTER <= values.VIEWPORT_H);
-  assert.ok(values.VOL_Y >= values.BOTTOM_Y);
-  assert.ok(values.PLAY_Y >= values.BOTTOM_Y);
-  assert.ok(values.TRANSPORT_Y >= values.BOTTOM_Y);
-  assert.ok(values.MUTE_Y >= 0 && values.MUTE_Y + values.CORNER_SIZE <= values.VIEWPORT_H);
-  assert.ok(values.MUTE_X + values.CORNER_SIZE <= values.SCREEN_W);
-  assert.ok(values.MUTE_X > values.WHEEL_CX);
-  assert.ok(values.VOL_H === values.VIEWPORT_H);
-  assert.ok(values.VOL_Y + values.VOL_H <= values.REMOTE_CONTENT_H);
-  assert.ok(values.MORE_Y >= values.BOTTOM_Y);
-  assert.ok(values.MORE_Y + values.MORE_H <= values.REMOTE_CONTENT_H);
-  assert.equal(values.CORNER_SIZE, 40);
-  assert.ok(values.WHEEL_OK >= 27 && values.WHEEL_OK <= 30);
   assert.ok(values.WHEEL_OK < values.WHEEL_INNER && values.WHEEL_INNER < values.WHEEL_OUTER);
-  assert.equal(values.REMOTE_CONTENT_H, values.MORE_Y + values.CORNER_SIZE);
-  assert.equal(values.MENU_ROW_H, 48);
-  assert.ok(values.VOL_W >= 48);
+  assert.equal(values.VOL_X + values.VOL_W, values.SCREEN_W);
+  assert.equal(values.VOL_H, values.VIEWPORT_H);
+  assert.equal(values.VOL_HALF, values.VIEWPORT_H / 2);
+  assert.equal(values.PLAY_X, 0);
+  assert.equal(values.PLAY_H + values.TRANSPORT_H + values.MORE_H, values.VIEWPORT_H);
+  assert.equal(values.PLAY_W, values.TRANSPORT_W);
+  assert.equal(values.TRANSPORT_Y, values.PLAY_Y + values.PLAY_H);
+  assert.equal(values.MORE_Y, values.TRANSPORT_Y + values.TRANSPORT_H);
+  assert.equal(values.MORE_Y + values.MORE_H, values.REMOTE_CONTENT_H);
+  assert.ok(values.PLAY_H >= 48 && values.TRANSPORT_H >= 48 && values.MORE_H >= 48);
+  assert.equal(values.MENU_ROW_H, 56);
+  assert.equal(values.MENU_TOP + values.MENU_ROWS * values.MENU_ROW_H +
+    (values.MENU_ROWS - 1) * values.MENU_ROW_GAP, values.VIEWPORT_H);
+  assert.equal(values.NOTICE_W, 184);
+  assert.equal(values.NOTICE_H, 44);
+  assert.equal(2 * values.NOTICE_X + values.NOTICE_W, values.SCREEN_W);
+  assert.ok(values.NOTICE_Y >= 0 && values.NOTICE_Y + values.NOTICE_H <= values.VIEWPORT_H);
+  assert.equal(values.NOTICE_MS, 2200);
 });
+
 
 
 test('accepts private IPv4 addresses and ports, rejecting malformed settings', () => {
@@ -597,6 +648,23 @@ test('companion migrates legacy settings, persists an edited multi-TV config, re
   const launch = requested.at(-1);
   assert.equal(launch[1], 109);
   assert.deepEqual(remote.route(launch[1], launch[0]), {method: 'POST', path: '/api/launch/org.jellyfin.androidtv'});
+});
+
+test('companion probes state after a successful power command', () => {
+  const requests = [];
+  const timers = [];
+  const instance = companion({'shield-remote-settings-v3': JSON.stringify(multiConfig())},
+    (settings, action, runtime, done) => { requests.push(action); done({code: STATUS.online}); },
+    {setTimeout(callback, ms) { timers.push({callback, ms}); return timers.length; }, clearTimeout() {}});
+  instance.handlers.ready();
+  assert.deepEqual(requests, [0]);
+  instance.handlers.appmessage({payload: {Action: 14, RequestId: 501}});
+  assert.deepEqual(requests, [0, 14]);
+  assert.equal(instance.replies.filter(message => message.RequestId === 501).length, 1);
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].ms, 650);
+  timers[0].callback();
+  assert.deepEqual(requests, [0, 14, 0]);
 });
 
 test('configuration changes discard pending action and probe replies before issuing fresh requests', () => {
