@@ -291,31 +291,88 @@ test('watch protocol has bounded TV storage, parsers and an enlarged AppMessage 
   assert.ok(keys.includes('Tvs') && keys.includes('ActiveTv'));
 });
 
-test('watch exposes the Navigation and Video remote screens with a header switcher', () => {
+test('watch exposes one scrollable icon remote with a donut wheel above the fold', () => {
   const source = fs.readFileSync(require.resolve('../src/c/shield-remote-pebble.c'), 'utf8');
-  assert.match(source, /typedef enum \{ NAV, VIDEO, MORE, APPS, TVS \} Page;/);
-  assert.match(source, /tab\(ctx, GRect\(0, 46, 100, 20\), "Navigation", OPEN_NAV, page == NAV\)/);
-  assert.match(source, /tab\(ctx, GRect\(100, 46, 100, 20\), "Video", OPEN_VIDEO, page == VIDEO\)/);
-  const navigation = source.slice(source.indexOf('static void draw_navigation'), source.indexOf('static void draw_menu'));
-  assert.match(navigation, /"Up", TV_UP/);
-  assert.match(navigation, /"Down", TV_DOWN/);
-  assert.match(navigation, /"Left", TV_LEFT/);
-  assert.match(navigation, /"Right", TV_RIGHT/);
-  assert.match(navigation, /"OK", TV_OK/);
-  assert.match(navigation, /"Mute", MUTE/);
-  assert.match(navigation, /"Back", TV_BACK/);
-  const video = source.slice(source.indexOf('static void draw_video'), source.indexOf('static void draw_navigation'));
-  assert.match(video, /"Play \/ Pause", PLAY_PAUSE/);
-  assert.match(video, /"Rewind", REWIND/);
-  assert.match(video, /"Forward", FAST_FORWARD/);
-  assert.match(video, /"Volume −", VOLUME_DOWN/);
-  assert.match(video, /"Volume \+", VOLUME_UP/);
-  assert.match(video, /"Mute", MUTE/);
-  assert.match(video, /"Back", TV_BACK/);
+  assert.match(source, /typedef enum \{ REMOTE, MORE, APPS, TVS \} Page;/);
+  assert.match(source, /typedef enum \{\s*ICON_UP, ICON_DOWN, ICON_LEFT, ICON_RIGHT, ICON_BACK, ICON_HOME, ICON_MUTE,/);
+  assert.match(source, /static void draw_icon/);
+  assert.match(source, /static void draw_remote/);
+  assert.match(source, /static void draw_wheel/);
+  assert.match(source, /static bool wheel_action/);
+  assert.match(source, /text\(ctx, "OK", FONT_KEY_GOTHIC_18_BOLD/);
+  assert.match(source, /"TVs", OPEN_TVS, ICON_TV/);
+
+  const remote = source.slice(source.indexOf('static void draw_remote'), source.indexOf('static int item_count'));
+  for (const icon of ['ICON_BACK', 'ICON_MUTE', 'ICON_VOL_UP', 'ICON_VOL_DOWN', 'ICON_PLAY_PAUSE',
+    'ICON_REWIND', 'ICON_FORWARD', 'ICON_MORE']) assert.ok(remote.includes(icon), icon);
+  for (const action of ['TV_BACK', 'TV_HOME', 'MUTE', 'VOLUME_UP', 'VOLUME_DOWN', 'PLAY_PAUSE',
+    'REWIND', 'FAST_FORWARD', 'OPEN_MORE']) assert.ok(remote.includes('), ' + action + ');'), action);
+  assert.match(remote, /VOL_HALF/);
+  assert.match(remote, /TRANSPORT_W \/ 2/);
+  assert.match(source, /add_hit\(GRect\(VOL_X, VOL_Y, VOL_W, VOL_HALF\), VOLUME_UP\)/);
+  assert.match(source, /add_hit\(GRect\(mid_x, TRANSPORT_Y, TRANSPORT_W \/ 2, TRANSPORT_H\), FAST_FORWARD\)/);
+
+  const wheel = source.slice(source.indexOf('static bool wheel_action'), source.indexOf('static void draw_remote'));
+  assert.match(wheel, /if \(d2 <= WHEEL_INNER \* WHEEL_INNER\)/);
+  assert.match(wheel, /TV_OK/);
+  assert.match(wheel, /TV_UP/);
+  assert.match(wheel, /TV_DOWN/);
+  assert.match(wheel, /TV_LEFT/);
+  assert.match(wheel, /TV_RIGHT/);
+  assert.match(source, /graphics_fill_radial/);
+  assert.match(source, /layer_set_clips\(content_layer, true\)/);
+  assert.match(source, /window_single_click_subscribe\(BUTTON_ID_UP, up_click\)/);
+  assert.match(source, /window_single_click_subscribe\(BUTTON_ID_DOWN, down_click\)/);
+  assert.doesNotMatch(source, /window_single_repeating_click_subscribe/);
+  assert.doesNotMatch(source, /window_long_click_subscribe\(BUTTON_ID_UP/);
+  assert.doesNotMatch(source, /window_long_click_subscribe\(BUTTON_ID_DOWN/);
+  assert.match(source, /static void scroll_by/);
+  assert.match(source, /static void snap_scroll/);
   assert.match(source, /TouchEvent_PositionUpdate/);
-  assert.match(source, /if \(abs\(dx\) >= 30 && abs\(dx\) > abs\(dy\)\)/);
-  assert.doesNotMatch(source, /TV_MENU/);
+  assert.match(source, /touch_dragging/);
+  assert.match(source, /MENU_BACK_X/);
+  assert.doesNotMatch(source, /OPEN_NAV|OPEN_VIDEO|draw_navigation|draw_video/);
+  assert.doesNotMatch(source, /abs\(dx\) >= 30/);
+
+  const values = {};
+  for (const line of source.split('\n')) {
+    const m = line.match(/^#define (\w+) (.+)$/);
+    if (!m) continue;
+    try {
+      const args = Object.keys(values);
+      values[m[1]] = Function(...args, 'return (' + m[2] + ');')(...args.map(k => values[k]));
+    } catch (error) { /* non-numeric define */ }
+  }
+  assert.equal(values.VIEWPORT_H, 156);
+  assert.equal(values.BOTTOM_Y, values.VIEWPORT_H);
+  assert.equal(values.REMOTE_CONTENT_H, 2 * values.VIEWPORT_H);
+  assert.ok(Math.hypot(values.WHEEL_CX - (values.BACK_X + values.CORNER_SIZE),
+    values.WHEEL_CY - (values.BACK_Y + values.CORNER_SIZE)) > values.WHEEL_OUTER);
+  assert.ok(Math.hypot(values.HOME_X - values.WHEEL_CX,
+    values.WHEEL_CY - (values.HOME_Y + values.CORNER_SIZE)) > values.WHEEL_OUTER);
+  assert.ok(values.HOME_X + values.CORNER_SIZE <= 200);
+  assert.ok(values.BACK_Y + values.CORNER_SIZE <= values.VIEWPORT_H);
+  assert.ok(values.HOME_Y + values.CORNER_SIZE <= values.VIEWPORT_H);
+  assert.ok(values.WHEEL_CY - values.WHEEL_OUTER >= 0);
+  assert.ok(values.WHEEL_CY + values.WHEEL_OUTER <= values.VIEWPORT_H);
+  assert.ok(values.VOL_Y >= values.BOTTOM_Y);
+  assert.ok(values.PLAY_Y >= values.BOTTOM_Y);
+  assert.ok(values.TRANSPORT_Y >= values.BOTTOM_Y);
+  assert.ok(values.MUTE_Y >= 0 && values.MUTE_Y + values.CORNER_SIZE <= values.VIEWPORT_H);
+  assert.ok(values.MUTE_X + values.CORNER_SIZE <= values.SCREEN_W);
+  assert.ok(values.MUTE_X > values.WHEEL_CX);
+  assert.ok(values.VOL_H === values.VIEWPORT_H);
+  assert.ok(values.VOL_Y + values.VOL_H <= values.REMOTE_CONTENT_H);
+  assert.ok(values.MORE_Y >= values.BOTTOM_Y);
+  assert.ok(values.MORE_Y + values.MORE_H <= values.REMOTE_CONTENT_H);
+  assert.equal(values.CORNER_SIZE, 40);
+  assert.ok(values.WHEEL_OK >= 27 && values.WHEEL_OK <= 30);
+  assert.ok(values.WHEEL_OK < values.WHEEL_INNER && values.WHEEL_INNER < values.WHEEL_OUTER);
+  assert.equal(values.REMOTE_CONTENT_H, values.MORE_Y + values.CORNER_SIZE);
+  assert.equal(values.MENU_ROW_H, 48);
+  assert.ok(values.VOL_W >= 48);
 });
+
 
 test('accepts private IPv4 addresses and ports, rejecting malformed settings', () => {
   assert.equal(remote.config(legacy).tvs[0].port, 18081);

@@ -56,3 +56,21 @@ The remote UI was reworked at the request of the watch owner: **Navigation** is 
 ![Navigation screen](docs/screenshots/media.png)
 ![Video screen](docs/screenshots/video.png)
 ![TV picker](docs/screenshots/tvs.png)
+
+## Single two-stop icon remote (v0.4.0), verified 2026-12-24
+
+The UI was consolidated into one icon-only remote with exactly two scroll stops. The top stop holds Back (top-left), Home (top-right), Mute (bottom-right of the top stop) and the donut wheel (four arrow segments around an OK centre). The bottom stop holds Play/Pause, the vertical volume rocker, the Rewind/Forward rocker and a wide More button. The OK centre was reduced from radius 34 to 29 (~15%); the corner buttons from 48 to 40 px (~17%).
+
+| Check | Result |
+| --- | --- |
+| `node --test` | 34 passed, including the geometry check that every top-stop control fits inside the first 156 px viewport, every bottom-stop control fits inside the second stop, the remote content is exactly two viewports tall, and no UP/DOWN long-click or repeating-click handler remains. |
+| Build | `pebble build` produced `build/shield-remote-pebble.pbw` (v0.4.0) with Pebble Tool 5.3.0 / SDK 4.44 and no watchapp source warnings. |
+| Top stop (emulator) | Back icon top-left, Home icon top-right, Mute icon bottom-right, donut with four arrow segments and a smaller grey **OK** centre; nothing from the bottom stop visible. |
+| Bottom stop (emulator) | One down press replaced the top stop with Play/Pause, the Rewind/Forward horizontal rocker, the full-height vertical volume rocker and the More button; all controls fitted without clipping and no top-stop content remained. |
+| Scrolling | UP/DOWN switch directly between the two stops; the mock TV logs showed no HTTP requests from switching. |
+| Commands/menus | Physical SELECT sent `POST /api/key/23` (TV OK) to the active TV; hold SELECT opened More with TVs, Apps and Refresh rows (with icons); the header menu-back icon was present and BACK returned to the remote. |
+| Touch | Taps, the donut quadrants, vertical drag with snap-to-stop and the menu-back icon remain unit-verified at source level only; the emulator cannot inject Time 2 touch events. Verify on the physical watch. |
+
+![Top stop](docs/screenshots/media.png)
+![Bottom stop](docs/screenshots/video.png)
+![TV picker](docs/screenshots/tvs.png)

@@ -7,7 +7,7 @@ typedef enum {
   HELLO = -1, REFRESH = 0, PLAY_PAUSE, VOLUME_UP, VOLUME_DOWN, MUTE,
   TV_UP, TV_DOWN, TV_LEFT, TV_RIGHT, TV_OK, TV_BACK, TV_HOME, REWIND, FAST_FORWARD,
   LAUNCH_FIRST = 101,
-  OPEN_MORE = 200, OPEN_NAV, OPEN_VIDEO, OPEN_APPS, OPEN_TVS,
+  OPEN_MORE = 200, OPEN_APPS, OPEN_TVS, UI_BACK,
   SELECT_TV_FIRST = 210
 } Action;
 
@@ -16,29 +16,82 @@ typedef enum {
   INVALID, TIMEOUT, REJECTED
 } Result;
 
-typedef enum { NAV, VIDEO, MORE, APPS, TVS } Page;
+typedef enum { REMOTE, MORE, APPS, TVS } Page;
+
+typedef enum {
+  ICON_UP, ICON_DOWN, ICON_LEFT, ICON_RIGHT, ICON_BACK, ICON_HOME, ICON_MUTE,
+  ICON_PLAY_PAUSE, ICON_REWIND, ICON_FORWARD, ICON_VOL_UP, ICON_VOL_DOWN,
+  ICON_MORE, ICON_TV, ICON_APPS, ICON_REFRESH, ICON_APP
+} Icon;
 
 typedef struct {
   GRect rect;
-  const char *label;
   Action action;
-} Control;
+} Hit;
 
 typedef struct {
   const char *label;
   Action action;
+  Icon icon;
 } Item;
 
-#define MAX_CONTROLS 10
+#define SCREEN_W 200
+#define SCREEN_H 228
+#define HEADER_H 48
+#define FOOTER_H 24
+#define VIEWPORT_Y HEADER_H
+#define VIEWPORT_H (SCREEN_H - HEADER_H - FOOTER_H)
+#define MAX_HITS 16
 #define QUEUE_SIZE 5
-#define VISIBLE_ROWS 4
+#define MENU_ROWS 3
+#define MENU_ROW_H 48
+#define MENU_ROW_GAP 4
+#define MENU_TOP 4
 #define MAX_APPS 12
 #define MAX_ENABLED 8
 #define MAX_LABEL_BYTES 20
 #define MAX_TVS 8
 
+// Only two scroll stops: top (content y 0..155) and bottom (y 156..311).
+// Every control fits wholly inside one stop.
+#define CORNER_SIZE 40
+#define BACK_X 2
+#define BACK_Y 2
+#define HOME_X 158
+#define HOME_Y 2
+#define MUTE_X (SCREEN_W - 2 - CORNER_SIZE)
+#define MUTE_Y (VIEWPORT_H - CORNER_SIZE)
+#define BOTTOM_Y VIEWPORT_H
+#define MORE_X 2
+#define MORE_Y (BOTTOM_Y + 116)
+#define MORE_W 144
+#define MORE_H CORNER_SIZE
+#define WHEEL_CX 100
+#define WHEEL_CY 90
+#define WHEEL_OUTER 60
+#define WHEEL_INNER 36
+#define WHEEL_OK 29
+
+#define VOL_X 150
+#define VOL_Y BOTTOM_Y
+#define VOL_W 48
+#define VOL_H VIEWPORT_H
+#define VOL_HALF (VIEWPORT_H / 2)
+#define PLAY_X 2
+#define PLAY_Y BOTTOM_Y
+#define PLAY_W 144
+#define PLAY_H 54
+#define TRANSPORT_X 2
+#define TRANSPORT_Y (BOTTOM_Y + 58)
+#define TRANSPORT_W 144
+#define TRANSPORT_H 54
+#define REMOTE_CONTENT_H (BOTTOM_Y + VIEWPORT_H)
+#define MENU_BACK_X 150
+#define MENU_BACK_Y 4
+
 static const Item MORE_ITEMS[] = {
-  {"TVs", OPEN_TVS}, {"Apps", OPEN_APPS}, {"Refresh status", REFRESH},
+  {"TVs", OPEN_TVS, ICON_TV}, {"Apps", OPEN_APPS, ICON_APPS},
+  {"Refresh status", REFRESH, ICON_REFRESH},
 };
 static uint8_t app_ids[MAX_APPS] = {1, 2, 3};
 static char app_labels[MAX_APPS][MAX_LABEL_BYTES + 1] = {"Kodi", "Netflix", "YouTube"};
@@ -50,10 +103,10 @@ static unsigned tv_count;
 static uint8_t active_tv;
 
 static Window *window;
-static Layer *surface;
+static Layer *content_layer;
 static Page page;
-static Page last_remote = NAV;
 static int selection;
+static int remote_scroll;
 static char foreground[41];
 static const char *feedback = "";
 static bool bluetooth;
@@ -67,12 +120,19 @@ static int32_t pending_id;
 static Action pending_action;
 static Action queue[QUEUE_SIZE];
 static unsigned queue_length;
-static Control controls[MAX_CONTROLS];
-static unsigned control_count;
+static Hit hits[MAX_HITS];
+static unsigned hit_count;
 static bool touch_down;
 static GPoint touch_start;
+static int16_t touch_last_y;
+static bool touch_moved;
+static bool touch_dragging;
 
-static void redraw(void) { layer_mark_dirty(surface); }
+static void redraw(void) {
+  layer_mark_dirty(window_get_root_layer(window));
+  layer_mark_dirty(content_layer);
+}
+static void redraw_content(void) { layer_mark_dirty(content_layer); }
 static void next_command(void);
 static void choose(Action action);
 
@@ -113,6 +173,47 @@ static void sync_tv_selection(void) {
   }
 }
 
+static int view_scroll(void) { return page == REMOTE ? remote_scroll : 0; }
+
+static int max_scroll(void) {
+  int limit = REMOTE_CONTENT_H - VIEWPORT_H;
+  return limit > 0 ? limit : 0;
+}
+
+static GRect local_rect(GRect rect) {
+  rect.origin.y -= view_scroll();
+  return rect;
+}
+
+static GRect screen_rect(GRect rect) {
+  rect.origin.y += VIEWPORT_Y - view_scroll();
+  return rect;
+}
+
+static bool rect_intersect(GRect a, GRect b, GRect *out) {
+  int x0 = a.origin.x > b.origin.x ? a.origin.x : b.origin.x;
+  int y0 = a.origin.y > b.origin.y ? a.origin.y : b.origin.y;
+  int ax1 = a.origin.x + a.size.w;
+  int ay1 = a.origin.y + a.size.h;
+  int bx1 = b.origin.x + b.size.w;
+  int by1 = b.origin.y + b.size.h;
+  int x1 = ax1 < bx1 ? ax1 : bx1;
+  int y1 = ay1 < by1 ? ay1 : by1;
+  if (x1 <= x0 || y1 <= y0) return false;
+  *out = GRect(x0, y0, x1 - x0, y1 - y0);
+  return true;
+}
+
+static void add_hit(GRect content, Action action) {
+  GRect clipped;
+  GRect viewport = GRect(0, VIEWPORT_Y, SCREEN_W, VIEWPORT_H);
+  if (!rect_intersect(screen_rect(content), viewport, &clipped)) return;
+  if (hit_count >= MAX_HITS) return;
+  hits[hit_count].rect = clipped;
+  hits[hit_count].action = action;
+  hit_count++;
+}
+
 static void text(GContext *ctx, const char *value, const char *font,
                  GRect rectangle, GColor color, GTextAlignment align) {
   graphics_context_set_text_color(ctx, color);
@@ -120,23 +221,291 @@ static void text(GContext *ctx, const char *value, const char *font,
                      GTextOverflowModeTrailingEllipsis, align, NULL);
 }
 
-static void control(GContext *ctx, Control button, bool highlighted) {
-  if (control_count < MAX_CONTROLS) controls[control_count++] = button;
-  graphics_context_set_fill_color(ctx, highlighted ? GColorLightGray : GColorOxfordBlue);
-  graphics_fill_rect(ctx, button.rect, 6, GCornersAll);
-  GRect label_rect = button.rect;
-  label_rect.origin.y += (button.rect.size.h - 23) / 2;
-  label_rect.size.h = 23;
-  text(ctx, button.label, FONT_KEY_GOTHIC_18_BOLD, label_rect,
-       highlighted ? GColorBlack : GColorWhite, GTextAlignmentCenter);
+static void fill_poly(GContext *ctx, const GPoint *points, uint32_t count, GColor color) {
+  graphics_context_set_fill_color(ctx, color);
+  GPathInfo info = {.num_points = count, .points = (GPoint *)points};
+  GPath *path = gpath_create(&info);
+  if (path) {
+    gpath_draw_filled(ctx, path);
+    gpath_destroy(path);
+  }
 }
 
-static void tab(GContext *ctx, GRect rect, const char *label, Action action, bool active) {
-  if (control_count < MAX_CONTROLS) controls[control_count++] = (Control){rect, label, action};
-  graphics_context_set_fill_color(ctx, active ? GColorLightGray : GColorOxfordBlue);
-  graphics_fill_rect(ctx, rect, 4, GCornersAll);
-  text(ctx, label, FONT_KEY_GOTHIC_14_BOLD, rect,
-       active ? GColorBlack : GColorWhite, GTextAlignmentCenter);
+static void stroke_poly(GContext *ctx, const GPoint *points, uint32_t count,
+                        int width, GColor color) {
+  graphics_context_set_stroke_color(ctx, color);
+  graphics_context_set_stroke_width(ctx, width);
+  GPathInfo info = {.num_points = count, .points = (GPoint *)points};
+  GPath *path = gpath_create(&info);
+  if (path) {
+    gpath_draw_outline_open(ctx, path);
+    gpath_destroy(path);
+  }
+}
+
+static void stroke_line(GContext *ctx, GPoint a, GPoint b, int width, GColor color) {
+  graphics_context_set_stroke_color(ctx, color);
+  graphics_context_set_stroke_width(ctx, width);
+  graphics_draw_line(ctx, a, b);
+}
+
+static void fill_box(GContext *ctx, int x, int y, int w, int h, GColor color) {
+  graphics_context_set_fill_color(ctx, color);
+  graphics_fill_rect(ctx, GRect(x, y, w, h), 0, GCornerNone);
+}
+
+static void draw_icon(GContext *ctx, Icon icon, GPoint center, int size, GColor color) {
+  int cx = center.x;
+  int cy = center.y;
+  int s = size;
+  graphics_context_set_antialiased(ctx, true);
+  switch (icon) {
+    case ICON_UP: {
+      GPoint p[] = {{cx, cy - s / 2}, {cx - s / 2, cy + s / 2}, {cx + s / 2, cy + s / 2}};
+      fill_poly(ctx, p, 3, color);
+      break;
+    }
+    case ICON_DOWN: {
+      GPoint p[] = {{cx, cy + s / 2}, {cx - s / 2, cy - s / 2}, {cx + s / 2, cy - s / 2}};
+      fill_poly(ctx, p, 3, color);
+      break;
+    }
+    case ICON_LEFT: {
+      GPoint p[] = {{cx - s / 2, cy}, {cx + s / 2, cy - s / 2}, {cx + s / 2, cy + s / 2}};
+      fill_poly(ctx, p, 3, color);
+      break;
+    }
+    case ICON_RIGHT: {
+      GPoint p[] = {{cx + s / 2, cy}, {cx - s / 2, cy - s / 2}, {cx - s / 2, cy + s / 2}};
+      fill_poly(ctx, p, 3, color);
+      break;
+    }
+    case ICON_BACK: {
+      int t = s / 6;
+      if (t < 3) t = 3;
+      GPoint path[] = {{cx + s / 3, cy - s / 3}, {cx + s / 3, cy + s / 10}, {cx - s / 3, cy + s / 10}};
+      stroke_poly(ctx, path, 3, t, color);
+      GPoint head[] = {{cx - s / 2, cy + s / 10}, {cx - s / 8, cy - s / 4}, {cx - s / 8, cy + s / 2}};
+      fill_poly(ctx, head, 3, color);
+      break;
+    }
+    case ICON_HOME: {
+      GPoint roof[] = {{cx, cy - s / 2}, {cx + s / 2, cy}, {cx - s / 2, cy}};
+      fill_poly(ctx, roof, 3, color);
+      fill_box(ctx, cx - 2 * s / 5, cy, 4 * s / 5, s / 2, color);
+      break;
+    }
+    case ICON_MUTE: {
+      GPoint speaker[] = {
+        {cx - s / 2, cy - s / 6}, {cx - s / 4, cy - s / 6}, {cx, cy - s / 2},
+        {cx, cy + s / 2}, {cx - s / 4, cy + s / 6}, {cx - s / 2, cy + s / 6}
+      };
+      fill_poly(ctx, speaker, 6, color);
+      int t = s / 8;
+      if (t < 2) t = 2;
+      stroke_line(ctx, GPoint(cx + s / 8, cy - s / 4), GPoint(cx + s / 2, cy + s / 4), t, color);
+      stroke_line(ctx, GPoint(cx + s / 8, cy + s / 4), GPoint(cx + s / 2, cy - s / 4), t, color);
+      break;
+    }
+    case ICON_PLAY_PAUSE: {
+      GPoint play[] = {{cx - s / 2, cy - s / 2}, {cx - s / 10, cy}, {cx - s / 2, cy + s / 2}};
+      fill_poly(ctx, play, 3, color);
+      int bar = s / 6;
+      if (bar < 2) bar = 2;
+      fill_box(ctx, cx + s / 8, cy - s / 2, bar, s, color);
+      fill_box(ctx, cx + s / 2 - bar, cy - s / 2, bar, s, color);
+      break;
+    }
+    case ICON_REWIND: {
+      int w = s * 2 / 5;
+      int h = s * 4 / 5;
+      int gap = s / 10;
+      int left = cx - (2 * w + gap) / 2;
+      GPoint a[] = {{left, cy}, {left + w, cy - h / 2}, {left + w, cy + h / 2}};
+      GPoint b[] = {{left + w + gap, cy}, {left + 2 * w + gap, cy - h / 2}, {left + 2 * w + gap, cy + h / 2}};
+      fill_poly(ctx, a, 3, color);
+      fill_poly(ctx, b, 3, color);
+      break;
+    }
+    case ICON_FORWARD: {
+      int w = s * 2 / 5;
+      int h = s * 4 / 5;
+      int gap = s / 10;
+      int right = cx + (2 * w + gap) / 2;
+      GPoint a[] = {{right, cy}, {right - w, cy - h / 2}, {right - w, cy + h / 2}};
+      GPoint b[] = {{right - w - gap, cy}, {right - 2 * w - gap, cy - h / 2}, {right - 2 * w - gap, cy + h / 2}};
+      fill_poly(ctx, a, 3, color);
+      fill_poly(ctx, b, 3, color);
+      break;
+    }
+    case ICON_VOL_UP: {
+      int t = s / 5;
+      if (t < 3) t = 3;
+      fill_box(ctx, cx - s / 2, cy - t / 2, s, t, color);
+      fill_box(ctx, cx - t / 2, cy - s / 2, t, s, color);
+      break;
+    }
+    case ICON_VOL_DOWN: {
+      int t = s / 5;
+      if (t < 3) t = 3;
+      fill_box(ctx, cx - s / 2, cy - t / 2, s, t, color);
+      break;
+    }
+    case ICON_MORE: {
+      int t = s / 6;
+      if (t < 3) t = 3;
+      fill_box(ctx, cx - s / 2, cy - s / 3, s, t, color);
+      fill_box(ctx, cx - s / 2, cy - t / 2, s, t, color);
+      fill_box(ctx, cx - s / 2, cy + s / 3 - t, s, t, color);
+      break;
+    }
+    case ICON_TV: {
+      graphics_context_set_stroke_color(ctx, color);
+      graphics_context_set_stroke_width(ctx, 3);
+      graphics_draw_round_rect(ctx, GRect(cx - s / 2, cy - s / 2, s, s * 7 / 10), 3);
+      int t = s / 10;
+      if (t < 2) t = 2;
+      fill_box(ctx, cx - s / 8, cy + s / 5, s / 4, t, color);
+      fill_box(ctx, cx - s / 3, cy + s / 2 - t, s * 2 / 3, t, color);
+      break;
+    }
+    case ICON_APPS: {
+      int q = s * 2 / 5;
+      int g = s / 8;
+      fill_box(ctx, cx - q - g / 2, cy - q - g / 2, q, q, color);
+      fill_box(ctx, cx + g / 2, cy - q - g / 2, q, q, color);
+      fill_box(ctx, cx - q - g / 2, cy + g / 2, q, q, color);
+      fill_box(ctx, cx + g / 2, cy + g / 2, q, q, color);
+      break;
+    }
+    case ICON_REFRESH: {
+      graphics_context_set_stroke_color(ctx, color);
+      graphics_context_set_stroke_width(ctx, 3);
+      graphics_draw_arc(ctx, GRect(cx - s / 2, cy - s / 2, s, s), GOvalScaleModeFitCircle,
+                        DEG_TO_TRIGANGLE(40), DEG_TO_TRIGANGLE(320));
+      GPoint head[] = {{cx + s / 2, cy - s / 4}, {cx + s / 4, cy - s / 2}, {cx + s / 2, cy + s / 8}};
+      fill_poly(ctx, head, 3, color);
+      break;
+    }
+    case ICON_APP: {
+      graphics_context_set_stroke_color(ctx, color);
+      graphics_context_set_stroke_width(ctx, 3);
+      graphics_draw_round_rect(ctx, GRect(cx - s / 2, cy - s / 2, s, s), 5);
+      GPoint play[] = {{cx - s / 5, cy - s / 4}, {cx + s / 4, cy}, {cx - s / 5, cy + s / 4}};
+      fill_poly(ctx, play, 3, color);
+      break;
+    }
+  }
+}
+
+static void draw_button(GContext *ctx, GRect rect, Icon icon, int icon_size, bool highlight) {
+  graphics_context_set_fill_color(ctx, highlight ? GColorLightGray : GColorOxfordBlue);
+  graphics_fill_rect(ctx, rect, 10, GCornersAll);
+  draw_icon(ctx, icon,
+            GPoint(rect.origin.x + rect.size.w / 2, rect.origin.y + rect.size.h / 2),
+            icon_size, highlight ? GColorBlack : GColorWhite);
+}
+
+static void draw_wheel(GContext *ctx) {
+  int scroll = view_scroll();
+  GRect outer = GRect(WHEEL_CX - WHEEL_OUTER, WHEEL_CY - WHEEL_OUTER - scroll,
+                      WHEEL_OUTER * 2, WHEEL_OUTER * 2);
+  uint16_t thickness = WHEEL_OUTER - WHEEL_INNER;
+  graphics_context_set_antialiased(ctx, true);
+  graphics_context_set_fill_color(ctx, GColorOxfordBlue);
+  graphics_fill_radial(ctx, outer, GOvalScaleModeFitCircle, thickness,
+                       DEG_TO_TRIGANGLE(318), DEG_TO_TRIGANGLE(360));
+  graphics_fill_radial(ctx, outer, GOvalScaleModeFitCircle, thickness,
+                       DEG_TO_TRIGANGLE(0), DEG_TO_TRIGANGLE(42));
+  graphics_fill_radial(ctx, outer, GOvalScaleModeFitCircle, thickness,
+                       DEG_TO_TRIGANGLE(48), DEG_TO_TRIGANGLE(132));
+  graphics_fill_radial(ctx, outer, GOvalScaleModeFitCircle, thickness,
+                       DEG_TO_TRIGANGLE(138), DEG_TO_TRIGANGLE(222));
+  graphics_fill_radial(ctx, outer, GOvalScaleModeFitCircle, thickness,
+                       DEG_TO_TRIGANGLE(228), DEG_TO_TRIGANGLE(312));
+  int mid = (WHEEL_INNER + WHEEL_OUTER) / 2;
+  draw_icon(ctx, ICON_UP, GPoint(WHEEL_CX, WHEEL_CY - mid - scroll), 20, GColorWhite);
+  draw_icon(ctx, ICON_RIGHT, GPoint(WHEEL_CX + mid, WHEEL_CY - scroll), 20, GColorWhite);
+  draw_icon(ctx, ICON_DOWN, GPoint(WHEEL_CX, WHEEL_CY + mid - scroll), 20, GColorWhite);
+  draw_icon(ctx, ICON_LEFT, GPoint(WHEEL_CX - mid, WHEEL_CY - scroll), 20, GColorWhite);
+  graphics_context_set_fill_color(ctx, GColorLightGray);
+  graphics_fill_circle(ctx, GPoint(WHEEL_CX, WHEEL_CY - scroll), WHEEL_OK);
+  text(ctx, "OK", FONT_KEY_GOTHIC_18_BOLD,
+       GRect(WHEEL_CX - WHEEL_OK, WHEEL_CY - 11 - scroll, WHEEL_OK * 2, 22),
+       GColorBlack, GTextAlignmentCenter);
+}
+
+static bool wheel_action(GPoint point, Action *action) {
+  int dx = point.x - WHEEL_CX;
+  int dy = point.y - WHEEL_CY;
+  int d2 = dx * dx + dy * dy;
+  if (d2 <= WHEEL_INNER * WHEEL_INNER) {
+    *action = TV_OK;
+    return true;
+  }
+  if (d2 > WHEEL_OUTER * WHEEL_OUTER) return false;
+  if (abs(dy) >= abs(dx)) *action = dy < 0 ? TV_UP : TV_DOWN;
+  else *action = dx < 0 ? TV_LEFT : TV_RIGHT;
+  return true;
+}
+
+static void draw_remote(GContext *ctx) {
+  int scroll = view_scroll();
+  GRect back = local_rect(GRect(BACK_X, BACK_Y, CORNER_SIZE, CORNER_SIZE));
+  draw_button(ctx, back, ICON_BACK, 22, false);
+  add_hit(GRect(BACK_X, BACK_Y, CORNER_SIZE, CORNER_SIZE), TV_BACK);
+  GRect home = local_rect(GRect(HOME_X, HOME_Y, CORNER_SIZE, CORNER_SIZE));
+  draw_button(ctx, home, ICON_HOME, 22, false);
+  add_hit(GRect(HOME_X, HOME_Y, CORNER_SIZE, CORNER_SIZE), TV_HOME);
+  GRect mute = local_rect(GRect(MUTE_X, MUTE_Y, CORNER_SIZE, CORNER_SIZE));
+  draw_button(ctx, mute, ICON_MUTE, 20, false);
+  add_hit(GRect(MUTE_X, MUTE_Y, CORNER_SIZE, CORNER_SIZE), MUTE);
+
+  draw_wheel(ctx);
+
+  GRect volume = local_rect(GRect(VOL_X, VOL_Y, VOL_W, VOL_H));
+  graphics_context_set_fill_color(ctx, GColorOxfordBlue);
+  graphics_fill_rect(ctx, volume, 14, GCornersAll);
+  stroke_line(ctx, GPoint(VOL_X, VOL_Y + VOL_HALF - scroll),
+              GPoint(VOL_X + VOL_W, VOL_Y + VOL_HALF - scroll), 2, GColorBlack);
+  draw_icon(ctx, ICON_VOL_UP, GPoint(VOL_X + VOL_W / 2, VOL_Y + VOL_HALF / 2 - scroll), 20, GColorWhite);
+  draw_icon(ctx, ICON_VOL_DOWN,
+            GPoint(VOL_X + VOL_W / 2, VOL_Y + VOL_HALF + VOL_HALF / 2 - scroll), 20, GColorWhite);
+  add_hit(GRect(VOL_X, VOL_Y, VOL_W, VOL_HALF), VOLUME_UP);
+  add_hit(GRect(VOL_X, VOL_Y + VOL_HALF, VOL_W, VOL_HALF), VOLUME_DOWN);
+
+  GRect play = local_rect(GRect(PLAY_X, PLAY_Y, PLAY_W, PLAY_H));
+  draw_button(ctx, play, ICON_PLAY_PAUSE, 26, false);
+  add_hit(GRect(PLAY_X, PLAY_Y, PLAY_W, PLAY_H), PLAY_PAUSE);
+
+  GRect transport = local_rect(GRect(TRANSPORT_X, TRANSPORT_Y, TRANSPORT_W, TRANSPORT_H));
+  graphics_context_set_fill_color(ctx, GColorOxfordBlue);
+  graphics_fill_rect(ctx, transport, 14, GCornersAll);
+  int mid_x = TRANSPORT_X + TRANSPORT_W / 2;
+  stroke_line(ctx, GPoint(mid_x, TRANSPORT_Y - scroll),
+              GPoint(mid_x, TRANSPORT_Y + TRANSPORT_H - scroll), 2, GColorBlack);
+  draw_icon(ctx, ICON_REWIND, GPoint(TRANSPORT_X + TRANSPORT_W / 4, TRANSPORT_Y + TRANSPORT_H / 2 - scroll),
+            22, GColorWhite);
+  draw_icon(ctx, ICON_FORWARD,
+            GPoint(TRANSPORT_X + 3 * TRANSPORT_W / 4, TRANSPORT_Y + TRANSPORT_H / 2 - scroll),
+            22, GColorWhite);
+  add_hit(GRect(TRANSPORT_X, TRANSPORT_Y, TRANSPORT_W / 2, TRANSPORT_H), REWIND);
+  add_hit(GRect(mid_x, TRANSPORT_Y, TRANSPORT_W / 2, TRANSPORT_H), FAST_FORWARD);
+
+  GRect more = local_rect(GRect(MORE_X, MORE_Y, MORE_W, MORE_H));
+  draw_button(ctx, more, ICON_MORE, 20, false);
+  add_hit(GRect(MORE_X, MORE_Y, MORE_W, MORE_H), OPEN_MORE);
+
+  if (max_scroll() > 0) {
+    int thumb_h = VIEWPORT_H * VIEWPORT_H / REMOTE_CONTENT_H;
+    if (thumb_h < 24) thumb_h = 24;
+    int max = max_scroll();
+    int thumb_y = max ? (VIEWPORT_H - thumb_h) * remote_scroll / max : 0;
+    graphics_context_set_fill_color(ctx, GColorDarkGray);
+    graphics_fill_rect(ctx, GRect(SCREEN_W - 2, 0, 2, VIEWPORT_H), 0, GCornerNone);
+    graphics_context_set_fill_color(ctx, GColorLightGray);
+    graphics_fill_rect(ctx, GRect(SCREEN_W - 2, thumb_y, 2, thumb_h), 0, GCornerNone);
+  }
 }
 
 static int item_count(void) {
@@ -150,8 +519,8 @@ static int item_count(void) {
 
 static Item item_at(int index) {
   if (page == MORE) return MORE_ITEMS[index];
-  if (page == TVS) return (Item){tv_display[index], SELECT_TV_FIRST + tv_ids[index] - 1};
-  return (Item){app_labels[index], LAUNCH_FIRST + app_ids[index] - 1};
+  if (page == TVS) return (Item){tv_display[index], SELECT_TV_FIRST + tv_ids[index] - 1, ICON_TV};
+  return (Item){app_labels[index], LAUNCH_FIRST + app_ids[index] - 1, ICON_APP};
 }
 
 static const char *title(void) {
@@ -166,74 +535,64 @@ static const char *title(void) {
   }
 }
 
-static void draw_video(GContext *ctx) {
-  const Control video[] = {
-    {GRect(12, 68, 176, 30), "Play / Pause", PLAY_PAUSE},
-    {GRect(12, 102, 85, 28), "Rewind", REWIND},
-    {GRect(103, 102, 85, 28), "Forward", FAST_FORWARD},
-    {GRect(12, 134, 85, 28), "Volume −", VOLUME_DOWN},
-    {GRect(103, 134, 85, 28), "Volume +", VOLUME_UP},
-    {GRect(12, 166, 85, 26), "Mute", MUTE},
-    {GRect(103, 166, 85, 26), "Back", TV_BACK},
-  };
-  for (unsigned i = 0; i < ARRAY_LENGTH(video); i++) control(ctx, video[i], false);
-}
-
-static void draw_navigation(GContext *ctx) {
-  const Control nav[] = {
-    {GRect(71, 68, 58, 28), "Up", TV_UP},
-    {GRect(9, 98, 58, 30), "Left", TV_LEFT},
-    {GRect(71, 98, 58, 30), "OK", TV_OK},
-    {GRect(133, 98, 58, 30), "Right", TV_RIGHT},
-    {GRect(71, 130, 58, 28), "Down", TV_DOWN},
-    {GRect(12, 162, 85, 28), "Mute", MUTE},
-    {GRect(103, 162, 85, 28), "Back", TV_BACK},
-  };
-  for (unsigned i = 0; i < ARRAY_LENGTH(nav); i++) control(ctx, nav[i], false);
-}
-
 static void draw_menu(GContext *ctx) {
   int count = item_count();
   if (count == 0) {
     text(ctx, page == TVS ? "Add TVs in\nPebble app settings" : "Enable shortcuts in\nPebble app settings",
-         FONT_KEY_GOTHIC_18, GRect(10, 96, 180, 52), GColorWhite, GTextAlignmentCenter);
+         FONT_KEY_GOTHIC_18, GRect(10, 52, SCREEN_W - 20, 52), GColorWhite, GTextAlignmentCenter);
     return;
   }
-  int first = selection >= VISIBLE_ROWS ? selection - VISIBLE_ROWS + 1 : 0;
-  for (int i = first; i < count && i < first + VISIBLE_ROWS; i++) {
+  int first = selection >= MENU_ROWS ? selection - MENU_ROWS + 1 : 0;
+  for (int i = first; i < count && i < first + MENU_ROWS; i++) {
     Item item = item_at(i);
-    control(ctx, (Control){GRect(12, 72 + (i - first) * 30, 176, 28),
-                           item.label, item.action}, i == selection);
+    GRect row = GRect(4, MENU_TOP + (i - first) * (MENU_ROW_H + MENU_ROW_GAP),
+                      SCREEN_W - 8, MENU_ROW_H);
+    bool active = i == selection;
+    graphics_context_set_fill_color(ctx, active ? GColorLightGray : GColorOxfordBlue);
+    graphics_fill_rect(ctx, row, 10, GCornersAll);
+    GColor ink = active ? GColorBlack : GColorWhite;
+    draw_icon(ctx, item.icon, GPoint(row.origin.x + 24, row.origin.y + row.size.h / 2), 22, ink);
+    text(ctx, item.label, FONT_KEY_GOTHIC_18,
+         GRect(row.origin.x + 42, row.origin.y + 12, row.size.w - 50, 24), ink, GTextAlignmentLeft);
+    add_hit(row, item.action);
   }
-  if (count > VISIBLE_ROWS) {
+  if (count > MENU_ROWS) {
+    int track_h = MENU_ROWS * MENU_ROW_H + (MENU_ROWS - 1) * MENU_ROW_GAP;
+    int thumb_h = track_h * MENU_ROWS / count;
+    if (thumb_h < 16) thumb_h = 16;
+    int max_first = count - MENU_ROWS;
+    int thumb_y = MENU_TOP + (max_first ? (track_h - thumb_h) * first / max_first : 0);
     graphics_context_set_fill_color(ctx, GColorLightGray);
-    graphics_fill_rect(ctx, GRect(192, 72 + first * 116 / (count - VISIBLE_ROWS), 2, 15),
-                       0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(SCREEN_W - 4, thumb_y, 2, thumb_h), 0, GCornerNone);
   }
 }
 
-static void draw(Layer *layer, GContext *ctx) {
-  control_count = 0;
+static void draw_chrome(Layer *layer, GContext *ctx) {
+  GRect bounds = layer_get_bounds(layer);
   graphics_context_set_fill_color(ctx, GColorBlack);
-  graphics_fill_rect(ctx, layer_get_bounds(layer), 0, GCornerNone);
-  text(ctx, title(), FONT_KEY_GOTHIC_24_BOLD, GRect(8, 0, 184, 26),
+  graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, HEADER_H), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(0, SCREEN_H - FOOTER_H, bounds.size.w, FOOTER_H), 0, GCornerNone);
+  int right = page == REMOTE ? SCREEN_W - 4 : MENU_BACK_X;
+  text(ctx, title(), FONT_KEY_GOTHIC_18_BOLD, GRect(4, 2, right - 4, 21),
        GColorWhite, GTextAlignmentCenter);
   GColor status_color = connection == ONLINE && bluetooth ? GColorCeleste : GColorLightGray;
-  text(ctx, connection_text(), FONT_KEY_GOTHIC_18, GRect(8, 25, 184, 21),
+  text(ctx, connection_text(), FONT_KEY_GOTHIC_14, GRect(4, 23, right - 4, 17),
        status_color, GTextAlignmentCenter);
-  tab(ctx, GRect(0, 46, 100, 20), "Navigation", OPEN_NAV, page == NAV);
-  tab(ctx, GRect(100, 46, 100, 20), "Video", OPEN_VIDEO, page == VIDEO);
-
-  if (page == NAV) {
-    draw_navigation(ctx);
-  } else if (page == VIDEO) {
-    draw_video(ctx);
-  } else {
-    draw_menu(ctx);
+  if (page != REMOTE) {
+    draw_button(ctx, GRect(MENU_BACK_X, MENU_BACK_Y, CORNER_SIZE, CORNER_SIZE), ICON_BACK, 20, false);
   }
+  text(ctx, feedback, FONT_KEY_GOTHIC_18_BOLD,
+       GRect(4, SCREEN_H - FOOTER_H + 1, SCREEN_W - 8, 22), GColorWhite, GTextAlignmentCenter);
+}
 
-  text(ctx, feedback, FONT_KEY_GOTHIC_18_BOLD, GRect(8, 196, 184, 26),
-       GColorWhite, GTextAlignmentCenter);
+static void draw_content(Layer *layer, GContext *ctx) {
+  hit_count = 0;
+  graphics_context_set_antialiased(ctx, true);
+  GRect bounds = layer_get_bounds(layer);
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_rect(ctx, bounds, 0, GCornerNone);
+  if (page == REMOTE) draw_remote(ctx);
+  else draw_menu(ctx);
 }
 
 static void cancel_timer(AppTimer **timer) {
@@ -290,19 +649,38 @@ static void go(Page target) {
     if (index >= 0) selection = index;
   }
   touch_down = false;
+  touch_moved = false;
+  touch_dragging = false;
   redraw();
+}
+
+static void set_scroll(int next) {
+  if (page != REMOTE) return;
+  int limit = max_scroll();
+  if (next < 0) next = 0;
+  if (next > limit) next = limit;
+  if (next == remote_scroll) return;
+  remote_scroll = next;
+  redraw_content();
+}
+
+static void scroll_by(int delta) { set_scroll(remote_scroll + delta); }
+
+static void snap_scroll(void) {
+  if (page != REMOTE) return;
+  int limit = max_scroll();
+  set_scroll(remote_scroll * 2 >= limit ? limit : 0);
 }
 
 static void choose(Action action) {
   switch (action) {
-    case OPEN_MORE:
-      if (page == NAV || page == VIDEO) last_remote = page;
-      go(MORE);
-      return;
-    case OPEN_NAV: go(NAV); return;
-    case OPEN_VIDEO: go(VIDEO); return;
+    case OPEN_MORE: go(MORE); return;
     case OPEN_APPS: go(APPS); return;
     case OPEN_TVS: go(TVS); return;
+    case UI_BACK:
+      if (page == MORE) go(REMOTE);
+      else if (page != REMOTE) go(MORE);
+      return;
     default: break;
   }
   if (!bluetooth || !companion_ready) {
@@ -504,40 +882,30 @@ static void outbox_failed(DictionaryIterator *outbox, AppMessageResult reason, v
 }
 
 static void select_click(ClickRecognizerRef recognizer, void *context) {
-  if (page == NAV) choose(TV_OK);
-  else if (page == VIDEO) choose(PLAY_PAUSE);
+  if (page == REMOTE) choose(TV_OK);
   else if (item_count()) choose(item_at(selection).action);
 }
 
 static void select_hold(ClickRecognizerRef recognizer, void *context) {
-  if (page == NAV || page == VIDEO) choose(OPEN_MORE);
+  if (page == REMOTE) choose(OPEN_MORE);
 }
 
 static void vertical(int direction) {
-  if (page == NAV) choose(direction < 0 ? TV_UP : TV_DOWN);
-  else if (page == VIDEO) choose(direction < 0 ? VOLUME_UP : VOLUME_DOWN);
-  else {
-    int count = item_count();
-    if (count) selection = (selection + direction + count) % count;
-    redraw();
+  if (page == REMOTE) {
+    set_scroll(direction < 0 ? 0 : max_scroll());
+    return;
   }
+  int count = item_count();
+  if (count) selection = (selection + direction + count) % count;
+  redraw_content();
 }
 
 static void up_click(ClickRecognizerRef recognizer, void *context) { vertical(-1); }
 static void down_click(ClickRecognizerRef recognizer, void *context) { vertical(1); }
 
-static void up_hold(ClickRecognizerRef recognizer, void *context) {
-  if (page == NAV) choose(TV_LEFT);
-}
-
-static void down_hold(ClickRecognizerRef recognizer, void *context) {
-  if (page == NAV) choose(TV_RIGHT);
-  else if (page == VIDEO) choose(MUTE);
-}
-
 static void back_click(ClickRecognizerRef recognizer, void *context) {
-  if (page == NAV || page == VIDEO) window_stack_pop(true);
-  else if (page == MORE) go(last_remote);
+  if (page == REMOTE) window_stack_pop(true);
+  else if (page == MORE) go(REMOTE);
   else go(MORE);
 }
 
@@ -546,8 +914,6 @@ static void click_config(void *context) {
   window_single_click_subscribe(BUTTON_ID_DOWN, down_click);
   window_single_click_subscribe(BUTTON_ID_SELECT, select_click);
   window_single_click_subscribe(BUTTON_ID_BACK, back_click);
-  window_long_click_subscribe(BUTTON_ID_UP, 500, up_hold, NULL);
-  window_long_click_subscribe(BUTTON_ID_DOWN, 500, down_hold, NULL);
   window_long_click_subscribe(BUTTON_ID_SELECT, 500, select_hold, NULL);
 }
 
@@ -557,27 +923,55 @@ static void touch(const TouchEvent *event, void *context) {
   if (event->type == TouchEvent_Touchdown) {
     touch_down = !event->non_navigational;
     touch_start = point;
+    touch_last_y = event->y;
+    touch_moved = false;
+    touch_dragging = false;
     return;
   }
+  if (!touch_down) return;
   if (event->type == TouchEvent_PositionUpdate) {
-    if (abs(point.x - touch_start.x) > 12 || abs(point.y - touch_start.y) > 12) touch_down = false;
+    int dx = point.x - touch_start.x;
+    int dy = point.y - touch_start.y;
+    bool inside = touch_start.y >= VIEWPORT_Y && touch_start.y < VIEWPORT_Y + VIEWPORT_H;
+    if (!touch_dragging && inside && page == REMOTE && abs(dy) > 10 && abs(dy) > abs(dx)) {
+      touch_dragging = true;
+    }
+    if (touch_dragging) {
+      scroll_by(-(point.y - touch_last_y));
+      touch_last_y = point.y;
+      touch_moved = true;
+    } else if (abs(dx) > 12 || abs(dy) > 12) {
+      touch_moved = true;
+    }
     return;
   }
   if (event->type != TouchEvent_Liftoff) return;
-  bool tapped = touch_down;
-  touch_down = false;
   int dx = point.x - touch_start.x;
   int dy = point.y - touch_start.y;
-  if (abs(dx) >= 30 && abs(dx) > abs(dy)) {
-    if (dx < 0 && page == NAV) go(VIDEO);
-    else if (dx > 0 && page == VIDEO) go(NAV);
+  if (abs(dx) > 12 || abs(dy) > 12) touch_moved = true;
+  bool dragged = touch_dragging;
+  bool tap = !dragged && !touch_moved;
+  touch_down = false;
+  touch_dragging = false;
+  touch_moved = false;
+  if (dragged) snap_scroll();
+  if (!tap) return;
+  GRect menu_back = GRect(MENU_BACK_X, MENU_BACK_Y, CORNER_SIZE, CORNER_SIZE);
+  if (page != REMOTE && grect_contains_point(&menu_back, &point)) {
+    choose(UI_BACK);
     return;
   }
-  if (!tapped) return;
-  for (unsigned i = 0; i < control_count; i++) {
-    if (grect_contains_point(&controls[i].rect, &touch_start) &&
-        grect_contains_point(&controls[i].rect, &point)) {
-      choose(controls[i].action);
+  if (page == REMOTE && point.y >= VIEWPORT_Y && point.y < VIEWPORT_Y + VIEWPORT_H) {
+    GPoint content = GPoint(point.x, point.y - VIEWPORT_Y + remote_scroll);
+    Action action;
+    if (wheel_action(content, &action)) {
+      choose(action);
+      return;
+    }
+  }
+  for (unsigned i = 0; i < hit_count; i++) {
+    if (grect_contains_point(&hits[i].rect, &point)) {
+      choose(hits[i].action);
       return;
     }
   }
@@ -590,6 +984,8 @@ static void appear(Window *current) {
 static void disappear(Window *current) {
   touch_service_unsubscribe();
   touch_down = false;
+  touch_dragging = false;
+  touch_moved = false;
 }
 #endif
 
@@ -599,10 +995,13 @@ int main(void) {
   time_ms(&seconds, &milliseconds);
   serial = (seconds % 2000000) * 1000 + milliseconds;
   window = window_create();
+  window_set_background_color(window, GColorBlack);
   Layer *root = window_get_root_layer(window);
-  surface = layer_create(layer_get_bounds(root));
-  layer_set_update_proc(surface, draw);
-  layer_add_child(root, surface);
+  layer_set_update_proc(root, draw_chrome);
+  content_layer = layer_create(GRect(0, VIEWPORT_Y, SCREEN_W, VIEWPORT_H));
+  layer_set_clips(content_layer, true);
+  layer_set_update_proc(content_layer, draw_content);
+  layer_add_child(root, content_layer);
   window_set_click_config_provider(window, click_config);
 #ifdef PBL_TOUCH
   window_set_window_handlers(window, (WindowHandlers){.appear = appear, .disappear = disappear});
@@ -617,6 +1016,6 @@ int main(void) {
   connection_service_unsubscribe();
   cancel_timer(&hello_timer);
   reset_commands();
-  layer_destroy(surface);
+  layer_destroy(content_layer);
   window_destroy(window);
 }
