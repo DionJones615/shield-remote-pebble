@@ -17,6 +17,10 @@ var APPS = [
 var MAX_APPS = 12;
 var MAX_ENABLED = 8;
 var MAX_LABEL_BYTES = 20;
+var MAX_TVS = 8;
+// Selection actions are SELECT_TV_FIRST + (TV id - 1); the watch encodes the
+// target in Action so the AppMessage needs no extra target field.
+var TV_SELECT_FIRST = 210;
 var STATUS = {configured: 1, missing: 2, online: 3, asleep: 4,
   unreachable: 5, adb: 6, denied: 7, invalid: 8, timeout: 9, rejected: 10};
 var TIMEOUT = 2600;
@@ -61,7 +65,7 @@ function builtinApps(enabled, order) {
 }
 
 function defaultConfig() {
-  return {host: '', port: 8080, apps: builtinApps([1, 2, 3, 8])};
+  return {active: 1, tvs: [{id: 1, name: 'TV 1', host: '', port: 8080}], apps: builtinApps([1, 2, 3, 8])};
 }
 
 function normalizeApps(input) {
@@ -90,33 +94,79 @@ function normalizeApps(input) {
   return apps;
 }
 
+function normalizeTvs(input) {
+  if (!Array.isArray(input) || input.length < 1 || input.length > MAX_TVS) return null;
+  var tvs = [];
+  var ids = {};
+  for (var i = 0; i < input.length; i++) {
+    var tv = input[i];
+    if (!tv || typeof tv !== 'object' || !Number.isInteger(tv.id) || tv.id < 1 || tv.id > MAX_TVS ||
+        ids[tv.id] || !validLabel(tv.name)) return null;
+    var host = typeof tv.host === 'string' ? tv.host.trim() : '';
+    var port = String(tv.port).trim();
+    if (!validHost(host)) return null;
+    if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) return null;
+    ids[tv.id] = true;
+    tvs.push({id: tv.id, name: tv.name, host: host, port: Number(port)});
+  }
+  return tvs;
+}
+
 function migrateConfig(input) {
-  if (!input || !Array.isArray(input.apps)) return input;
+  if (!input || typeof input !== 'object') return input;
+  var result = input;
   var changed = false;
-  var apps = input.apps.map(function (app) {
-    if (!app || app.id !== 7 || app.package !== 'com.android.settings') return app;
+  if (!Array.isArray(result.tvs) && typeof result.host === 'string') {
+    var legacy = {active: 1, tvs: [{id: 1, name: 'TV 1', host: result.host, port: result.port}]};
+    if (result.apps !== undefined) legacy.apps = result.apps;
+    if (result.shortcuts !== undefined) legacy.shortcuts = result.shortcuts;
+    result = legacy;
     changed = true;
-    var corrected = {};
-    Object.keys(app).forEach(function (key) { corrected[key] = app[key]; });
-    corrected.package = 'com.android.tv.settings';
-    return corrected;
-  });
-  if (!changed) return input;
-  var migrated = {};
-  Object.keys(input).forEach(function (key) { migrated[key] = input[key]; });
-  migrated.apps = apps;
-  return migrated;
+  }
+  if (Array.isArray(result.apps)) {
+    var appsChanged = false;
+    var apps = result.apps.map(function (app) {
+      if (!app || app.id !== 7 || app.package !== 'com.android.settings') return app;
+      appsChanged = true;
+      var corrected = {};
+      Object.keys(app).forEach(function (key) { corrected[key] = app[key]; });
+      corrected.package = 'com.android.tv.settings';
+      return corrected;
+    });
+    if (appsChanged) {
+      var migrated = {};
+      Object.keys(result).forEach(function (key) { migrated[key] = result[key]; });
+      migrated.apps = apps;
+      result = migrated;
+      changed = true;
+    }
+  }
+  return changed ? result : input;
 }
 
 function config(input) {
-  if (!input || typeof input.host !== 'string') return null;
-  var host = input.host.trim();
-  var port = String(input.port).trim();
-  if (!validHost(host)) return null;
-  if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) return null;
-  var apps = normalizeApps(input);
+  var migrated = migrateConfig(input);
+  if (!migrated || typeof migrated !== 'object' || !Array.isArray(migrated.tvs)) return null;
+  var tvs = normalizeTvs(migrated.tvs);
+  if (!tvs) return null;
+  var active = migrated.active;
+  var known = false;
+  for (var i = 0; i < tvs.length; i++) if (tvs[i].id === active) known = true;
+  if (!Number.isInteger(active) || !known) return null;
+  var apps = normalizeApps(migrated);
   if (!apps) return null;
-  return {host: host, port: Number(port), apps: apps};
+  return {active: active, tvs: tvs, apps: apps};
+}
+
+function activeTv(settings) {
+  if (!settings || !Array.isArray(settings.tvs)) return null;
+  for (var i = 0; i < settings.tvs.length; i++) if (settings.tvs[i].id === settings.active) return settings.tvs[i];
+  return null;
+}
+
+function selectTarget(action) {
+  if (!Number.isInteger(action) || action < TV_SELECT_FIRST || action >= TV_SELECT_FIRST + MAX_TVS) return 0;
+  return action - TV_SELECT_FIRST + 1;
 }
 
 function wireShortcuts(settings) {
@@ -124,6 +174,11 @@ function wireShortcuts(settings) {
   return settings.apps.filter(function (app) { return app.enabled; }).map(function (app) {
     return app.id + ':' + app.name;
   }).join(';');
+}
+
+function wireTvs(settings) {
+  if (!settings || !Array.isArray(settings.tvs)) return '';
+  return settings.tvs.map(function (tv) { return tv.id + ':' + tv.name; }).join(';');
 }
 
 function route(action, settings) {
@@ -165,7 +220,9 @@ function request(settings, action, runtime, callback) {
   var endpoint = route(action, settings);
   if (!endpoint) { callback({code: STATUS.invalid}); return; }
   if (!settings) { callback({code: STATUS.missing}); return; }
-  var url = 'http://' + settings.host + ':' + settings.port + endpoint.path;
+  var tv = activeTv(settings);
+  if (!tv) { callback({code: STATUS.missing}); return; }
+  var url = 'http://' + tv.host + ':' + tv.port + endpoint.path;
   var done = false;
   var abort;
   var timer = runtime.setTimeout(function () { finish({code: STATUS.timeout}); if (abort) abort(); }, TIMEOUT);
@@ -189,6 +246,8 @@ function request(settings, action, runtime, callback) {
 }
 
 module.exports = {APPS: APPS, MAX_APPS: MAX_APPS, MAX_ENABLED: MAX_ENABLED, MAX_LABEL_BYTES: MAX_LABEL_BYTES,
+  MAX_TVS: MAX_TVS, TV_SELECT_FIRST: TV_SELECT_FIRST,
   STATUS: STATUS, defaultConfig: defaultConfig, migrateConfig: migrateConfig, config: config, validHost: validHost, validPackage: validPackage,
   _bytes: bytes, _validLabel: validLabel, _builtinApps: builtinApps, _normalizeApps: normalizeApps,
-  wireShortcuts: wireShortcuts, route: route, decode: decode, request: request};
+  normalizeTvs: normalizeTvs, activeTv: activeTv, selectTarget: selectTarget,
+  wireShortcuts: wireShortcuts, wireTvs: wireTvs, route: route, decode: decode, request: request};

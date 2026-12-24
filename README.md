@@ -1,25 +1,25 @@
 # Pebble TV Remote for Pebble Time 2
 
-Control an Android TV device from your Pebble. Play or pause the foreground Android TV app, adjust volume, mute, navigate, and launch your favorite apps. Requires the [TV Remote Android TV APK](https://github.com/Legvan/tv-remote#readme) running on an Android TV device and the official Pebble companion on your Android phone. Compatibility beyond the tested configuration is not yet established.
+Control one or more Android TV devices from your Pebble. Play or pause the foreground Android TV app, adjust volume, mute, navigate, launch your favorite apps, and pick which TV you are controlling from the watch. Requires the [TV Remote Android TV APK](https://github.com/Legvan/tv-remote#readme) running on each Android TV device and the official Pebble companion on your Android phone. Compatibility beyond the tested configuration is not yet established. This fork adds multiple TVs with an on-watch TV picker.
 
 ## Install and pair
 
-1. Start TV Remote on the Android TV device and note the private IPv4 address and **HTTP port** displayed in the TV Remote app. The default is 8080. If Kodi already uses that port, enter TV Remote's configured alternative.
+1. Install and start the TV Remote APK on each Android TV device and note its private IPv4 address and **HTTP port** (the default is 8080; if Kodi already uses that port, enter TV Remote's configured alternative). Each TV runs its own server.
 2. On the paired Android phone, open `pebble-tv-remote.pbw` with Pebble and install it. Alternatively, enable the [Pebble Developer Connection](https://developer.repebble.com/guides/tools-and-resources/developer-connection/) and run `pebble install --phone PHONE_IP` from the build directory's parent.
-3. Grant **Local Network** when prompted. Open **Pebble TV Remote**’s settings from the Pebble app, enter the TV address and port, then save. In those phone-side settings, select and reorder shortcuts, edit package IDs, or add, edit, and delete custom apps. The selected shortcuts appear on the watch under **More → Apps**. New installs show Kodi, Netflix, YouTube, and SmartTube by default.
-4. Open **Pebble TV Remote** on the watch. **TV Remote ready** indicates that the watch queried the Android TV device successfully. Select **More → Refresh status** for a fresh reading.
+3. Grant **Local Network** when prompted. Open **Pebble TV Remote**’s settings from the Pebble app. Under **Televisions**, add up to eight TVs (name, private IPv4 and HTTP port) and choose the **Active TV**, then save. App shortcuts are shared by every TV: select and reorder shortcuts, edit package IDs, or add, edit, and delete custom apps. The selected shortcuts appear on the watch under **More → Apps**. New installs show Kodi, Netflix, YouTube, and SmartTube by default.
+4. Open **Pebble TV Remote** on the watch. The title shows the active TV's name and **TV Remote ready** indicates that the watch queried it successfully. Switch TVs on the watch with **More → TVs** (the active row is marked `*`; SELECT makes the highlighted TV active). Select **More → Refresh status** for a fresh reading.
 
-The phone and Android TV device need to be on the same trusted LAN or on trusted LAN segments allowed to reach each other. The IP field accepts literal private IPv4 addresses in the RFC 1918 ranges. A DHCP reservation on your router keeps the address stable. The settings page is bundled, and the watchapp uses no cloud relay or separate account.
+The phone and Android TV devices need to be on the same trusted LAN or on trusted LAN segments allowed to reach each other. The IP fields accept literal private IPv4 addresses in the RFC 1918 ranges. DHCP reservations on your router keep the addresses stable. The settings page is bundled, and the watchapp uses no cloud relay or separate account.
 
 ## Controls
 
 | Screen | Watch buttons | Touch |
 | --- | --- | --- |
 | Media | SELECT plays/pauses. UP/DOWN change volume. Hold DOWN to mute/unmute. Hold SELECT for More. BACK leaves the watchapp. | Tap any labeled control. |
-| More / Apps | UP/DOWN move through the list. SELECT activates the highlighted item. BACK returns to the previous screen. | Tap a visible row. Use the buttons to reach rows beyond the visible list. |
+| More / Apps / TVs | UP/DOWN move through the list. SELECT activates the highlighted item (on **TVs**, makes the highlighted TV active). BACK returns to the previous screen. | Tap a visible row. Use the buttons to reach rows beyond the visible list. |
 | TV navigation | UP/DOWN send D-pad Up/Down. Hold UP/DOWN for Left/Right. SELECT sends OK. Hold SELECT for TV Back/Home, then select an action. Watch BACK returns to More. | Tap a direction, OK, TV Back, or TV Home. |
 
-A hold lasts about half a second. Each tap or hold requests one command. **Command sent** means TV Remote acknowledged the request. **Result unknown** means the command could already have reached the Android TV device, so check the TV before pressing a toggle again. Rewind and fast forward send Android keycodes that individual apps can interpret differently. The watchapp has no power shortcut.
+A hold lasts about half a second. Each tap or hold requests one command. **Command sent** means TV Remote acknowledged the request. **TV selected** means the newly active TV answered its status probe; if it cannot be reached the status line reports why and you can pick another TV. **Result unknown** means the command could already have reached the Android TV device, so check the TV before pressing a toggle again. Rewind and fast forward send Android keycodes that individual apps can interpret differently. The watchapp has no power shortcut.
 
 ## Build on Fedora
 
@@ -40,11 +40,11 @@ The build produces `build/shield-remote-pebble.pbw`; release it as `pebble-tv-re
 
 ## How it works
 
-The C watchapp sends fixed action IDs over Bluetooth AppMessage. PebbleKit JS stores the full shortcut configuration on the phone and maps each stable shortcut ID to a TV Remote package-launch request. The watch receives only up to eight bounded `ID:label` entries; it never receives package identifiers. TV Remote runs its existing loopback ADB controller on the Android TV device. The companion requests only Pebble's `LocalNetwork` permission. On modern Android it rejects redirects and omits credentials. The SDK emulator uses its XMLHttpRequest implementation.
+The C watchapp sends fixed action IDs over Bluetooth AppMessage. PebbleKit JS stores the TV list, the active TV and the shortcut configuration on the phone and maps each stable shortcut ID to a TV Remote package-launch request. The watch receives only up to eight bounded `ID:label` shortcut entries and up to eight bounded `ID:label` TV entries; it never receives package identifiers or TV addresses. Selecting a TV on the watch sends `TV_SELECT_FIRST + (TV id - 1)` as the action; the companion makes that TV active, probes its state and replies with the new active TV and status. Every other request goes to the active TV's HTTP endpoint. TV Remote runs its existing loopback ADB controller on the Android TV device. The companion requests only Pebble's `LocalNetwork` permission. On modern Android it rejects redirects and omits credentials. The SDK emulator uses its XMLHttpRequest implementation.
 
 ### App shortcuts
 
-The settings page includes eight built-ins, including SmartTube, and up to four custom apps; no more than eight can be enabled at once. Each custom app needs a display name (maximum 20 UTF-8 bytes) and an Android package identifier. Identifiers are strictly limited to dotted ASCII Android-style segments; this prevents punctuation or shell syntax from reaching TV Remote's package launch route. Names are HTML-escaped before the page is rendered. Existing `shield-remote-settings-v1` settings migrate to v2 while preserving their enabled shortcuts and order; SmartTube is added only for new configurations.
+The settings page includes eight built-ins, including SmartTube, and up to four custom apps; no more than eight can be enabled at once. Each custom app needs a display name (maximum 20 UTF-8 bytes) and an Android package identifier. Identifiers are strictly limited to dotted ASCII Android-style segments; this prevents punctuation or shell syntax from reaching TV Remote's package launch route. Names are HTML-escaped before the page is rendered. The TV list accepts up to eight TVs; TV names follow the same 1–20 UTF-8-byte, `;`/`:`-free rule. TV ids are stable, so removing a TV does not renumber the others. Existing `shield-remote-settings-v1` settings migrate to v2 while preserving their enabled shortcuts and order; single-TV v1/v2 settings migrate to the v3 TV list as one TV named `TV 1`, which becomes the active TV. SmartTube is added only for new configurations.
 
 SmartTube's distributed stable flavor uses `org.smarttube.stable`, which is the built-in default. The beta and F-Droid flavors use `org.smarttube.beta` and `app.smarttube.fdroid`; edit the built-in package field when using either variant.
 
@@ -68,15 +68,16 @@ TV Remote's HTTP port accepts unauthenticated control requests. Keep it on your 
 
 ### Emulator
 
-Run the bundled fixture on a private IPv4 address of your development machine, using a free port.
+Run one fixture per TV on a private IPv4 address of your development machine, on different ports.
 
 ```sh
 python3 tests/mock_tv_remote.py --bind YOUR_PRIVATE_IPV4 --port 18081
+python3 tests/mock_tv_remote.py --bind YOUR_PRIVATE_IPV4 --port 18082
 pebble install --emulator emery
 pebble emu-app-config --emulator emery
 ```
 
-Enter the fixture address and port in the settings window. Use the emulator's buttons or run `pebble emu-button --emulator emery click select`. For a long press, add `--duration 650`. In the fixture output check each HTTP request and confirm there is exactly one POST per accepted action, including long presses. Try fixture modes `--mode adb`, `asleep`, `invalid`, and `slow`. Stop the fixture to test an unreachable server. Override the fixture port and change the watchapp settings to match. Use `pebble emu-bt-connection --emulator emery --connected no` and then `yes` to simulate reattachment.
+Add both fixture address/port pairs in the settings window and pick one as the active TV. Use the emulator's buttons or run `pebble emu-button --emulator emery click select`. For a long press, add `--duration 650`. In the fixture output check each HTTP request and confirm there is exactly one POST per accepted action, including long presses. Switch TVs with **More → TVs** and confirm the next request reaches the newly active fixture. Try fixture modes `--mode adb`, `asleep`, `invalid`, and `slow`. Stop one fixture to test an unreachable TV. Override fixture ports and change the watchapp settings to match. Use `pebble emu-bt-connection --emulator emery --connected no` and then `yes` to simulate reattachment.
 
 ### Physical acceptance on Pebble Time 2
 
@@ -89,10 +90,17 @@ Enter the fixture address and port in the settings window. Use the emulator's bu
 | Android TV asleep, TV Remote stopped, or Wi-Fi unavailable | Expect display-off or a clear reachability/error state. Repeat after restoring access. |
 | Bluetooth disconnected and reconnected | Expect phone-disconnected feedback. Reconnect and verify that a new press works without replaying older presses. |
 | Alternative TV Remote port | Point settings at the configured HTTP port and confirm the startup probe and a media command. |
+| TVs | Add three TVs in settings and switch the active TV from More → TVs. Confirm each TV's name appears on the media screen, that its state probe and a media command reach only that TV, and that the choice survives an app restart. |
+| TV names and more than four TVs | Add long names and more than four TVs; confirm the picker scrolls, long names truncate on the watch, and the active row is marked `*`. |
 
 ### Results and release
 
-See [TESTING.md](TESTING.md) for recorded SDK/emulator evidence and the scope that still requires the physical Android TV, watch, and phone. For Appstore submission, use the compiled PBW, the existing UUID in `package.json`, and the conservative draft in [docs/store/listing.md](docs/store/listing.md). Include an Emery screen capture and set the listing category appropriate to remote controls. [Pebble Appstore publishing guide](https://developer.repebble.com/guides/appstore-publishing/)
+See [TESTING.md](TESTING.md) for recorded SDK/emulator evidence and the scope that still requires the physical Android TV, watch, and phone.
+
+![Media screen](docs/screenshots/media.png)
+![TV picker](docs/screenshots/tvs.png)
+
+For Appstore submission, use the compiled PBW, the existing UUID in `package.json`, and the conservative draft in [docs/store/listing.md](docs/store/listing.md). Include an Emery screen capture and set the listing category appropriate to remote controls. [Pebble Appstore publishing guide](https://developer.repebble.com/guides/appstore-publishing/)
 
 Android TV and Pebble are named for compatibility. This project is independent of Google, Core Devices, and TV Remote.
 

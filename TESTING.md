@@ -20,3 +20,22 @@ Emery captures use the mock TV Remote fixture's Kodi foreground state.
 
 ![Media screen](docs/screenshots/media.png)
 ![TV navigation screen](docs/screenshots/navigation.png)
+
+## Multi-TV update (this fork), verified 2026-12-24
+
+This fork adds a TV list, an active TV, and an on-watch TV picker (v0.3.0). Verified with Pebble Tool 5.3.0 and SDK 4.44 in the `pebble` dev-env box.
+
+| Check | Result |
+| --- | --- |
+| `node --test` | 33 passed. Covers legacy single-TV v1/v2 → v3 TV-list migration and idempotence, multi-TV validation (count, ids, names, hosts, ports, active membership), bounded `Tvs`/`Shortcuts` packing, active-TV request routing, selection-action mapping, unknown-target rejection, stale probe/reply suppression after a TV switch or config change, generated editor inline validation and multi-TV save, restart persistence, and the launcher icon. |
+| Build | `pebble build` produced `build/shield-remote-pebble.pbw` (v0.3.0) with the existing UUID, `LocalNetwork` as the only Pebble permission, and roughly 9.6 KB RAM footprint; the build had no compiler warnings in the watchapp source. |
+| Emulator | Headless `emery` emulator with two mock TV Remote fixtures on the host's private IPv4: `10.10.137.15:18081` (Living room) and `10.10.137.15:18082` (Master bedroom). With both configured and Living room active: the startup probe reached only 18081; the media screen showed title **Living room**, **TV Remote ready**, and `Kodi`; SELECT sent `POST /api/key/85` to 18081 only. |
+| TV picker | **More → TVs** showed ` * Living room` and `Master bedroom`; selecting Master bedroom sent `GET /api/state` to 18082 (nothing to 18081), marked ` * Master bedroom`, and showed **TV selected**. BACK to the media screen showed title **Master bedroom**; SELECT then sent `POST /api/key/85` to 18082 only. |
+| Persistence | Exiting the app to the launcher and relaunching it probed 18082 (the active TV saved in `shield-remote-settings-v3`), not 18081. |
+
+The emulator's `pebble emu-app-config` command timed out in this environment, so the settings JSON was delivered to the emulator's phone simulation through its config callback (the same `webviewclosed` path the settings page uses). The generated settings page itself was exercised by the unit tests, not by a browser click-through in the emulator.
+
+Not yet verified: physical Pebble Time 2 with the real phone and three Android TVs, Android WebView Local Network permission, touchscreen taps on the TV picker, picker scrolling with more than four TVs on a device, and real app launches/ADB behavior on each TV. Follow the [physical acceptance checklist](README.md#physical-acceptance-on-pebble-time-2).
+
+![Media screen](docs/screenshots/media.png)
+![TV picker](docs/screenshots/tvs.png)

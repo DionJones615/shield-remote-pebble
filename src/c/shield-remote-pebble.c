@@ -7,7 +7,8 @@ typedef enum {
   HELLO = -1, REFRESH = 0, PLAY_PAUSE, VOLUME_UP, VOLUME_DOWN, MUTE,
   TV_UP, TV_DOWN, TV_LEFT, TV_RIGHT, TV_OK, TV_BACK, TV_HOME, REWIND, FAST_FORWARD,
   LAUNCH_FIRST = 101,
-  OPEN_MORE = 200, OPEN_NAV, OPEN_APPS, OPEN_TV_MENU
+  OPEN_MORE = 200, OPEN_NAV, OPEN_APPS, OPEN_TV_MENU, OPEN_TVS,
+  SELECT_TV_FIRST = 210
 } Action;
 
 typedef enum {
@@ -15,7 +16,7 @@ typedef enum {
   INVALID, TIMEOUT, REJECTED
 } Result;
 
-typedef enum { MEDIA, MORE, NAV, APPS, TV_MENU } Page;
+typedef enum { MEDIA, MORE, NAV, APPS, TV_MENU, TVS } Page;
 
 typedef struct {
   GRect rect;
@@ -34,15 +35,21 @@ typedef struct {
 #define MAX_APPS 12
 #define MAX_ENABLED 8
 #define MAX_LABEL_BYTES 20
+#define MAX_TVS 8
 
 static const Item MORE_ITEMS[] = {
-  {"TV navigation", OPEN_NAV}, {"Apps", OPEN_APPS}, {"Refresh status", REFRESH},
-  {"Rewind", REWIND}, {"Fast forward", FAST_FORWARD},
+  {"TV navigation", OPEN_NAV}, {"TVs", OPEN_TVS}, {"Apps", OPEN_APPS},
+  {"Refresh status", REFRESH}, {"Rewind", REWIND}, {"Fast forward", FAST_FORWARD},
 };
 static const Item TV_ITEMS[] = {{"TV Back", TV_BACK}, {"TV Home", TV_HOME}};
 static uint8_t app_ids[MAX_APPS] = {1, 2, 3};
 static char app_labels[MAX_APPS][MAX_LABEL_BYTES + 1] = {"Kodi", "Netflix", "YouTube"};
 static unsigned app_count = 3;
+static uint8_t tv_ids[MAX_TVS];
+static char tv_labels[MAX_TVS][MAX_LABEL_BYTES + 1];
+static char tv_display[MAX_TVS][MAX_LABEL_BYTES + 4];
+static unsigned tv_count;
+static uint8_t active_tv;
 
 static Window *window;
 static Layer *surface;
@@ -87,6 +94,26 @@ static const char *connection_text(void) {
   }
 }
 
+static int tv_index(uint8_t id) {
+  for (unsigned i = 0; i < tv_count; i++) if (tv_ids[i] == id) return (int)i;
+  return -1;
+}
+
+static void format_tvs(void) {
+  for (unsigned i = 0; i < tv_count; i++) {
+    snprintf(tv_display[i], sizeof(tv_display[i]), "%s%.20s",
+             tv_ids[i] == active_tv ? "* " : "", tv_labels[i]);
+  }
+}
+
+static void sync_tv_selection(void) {
+  format_tvs();
+  if (page == TVS) {
+    int index = tv_index(active_tv);
+    selection = index < 0 ? 0 : index;
+  }
+}
+
 static void text(GContext *ctx, const char *value, const char *font,
                  GRect rectangle, GColor color, GTextAlignment align) {
   graphics_context_set_text_color(ctx, color);
@@ -110,6 +137,7 @@ static int item_count(void) {
     case MORE: return ARRAY_LENGTH(MORE_ITEMS);
     case TV_MENU: return ARRAY_LENGTH(TV_ITEMS);
     case APPS: return app_count;
+    case TVS: return tv_count;
     default: return 0;
   }
 }
@@ -117,6 +145,7 @@ static int item_count(void) {
 static Item item_at(int index) {
   if (page == MORE) return MORE_ITEMS[index];
   if (page == TV_MENU) return TV_ITEMS[index];
+  if (page == TVS) return (Item){tv_display[index], SELECT_TV_FIRST + tv_ids[index] - 1};
   return (Item){app_labels[index], LAUNCH_FIRST + app_ids[index] - 1};
 }
 
@@ -126,7 +155,11 @@ static const char *title(void) {
     case NAV: return "TV navigation";
     case APPS: return "Apps";
     case TV_MENU: return "TV Back / Home";
-    default: return "Pebble TV Remote";
+    case TVS: return "Select TV";
+    default: {
+      int index = tv_index(active_tv);
+      return index >= 0 ? tv_labels[index] : "Pebble TV Remote";
+    }
   }
 }
 
@@ -157,8 +190,8 @@ static void draw_navigation(GContext *ctx) {
 static void draw_menu(GContext *ctx) {
   int count = item_count();
   if (count == 0) {
-    text(ctx, "Enable shortcuts in\nPebble app settings", FONT_KEY_GOTHIC_18,
-         GRect(10, 90, 180, 52), GColorWhite, GTextAlignmentCenter);
+    text(ctx, page == TVS ? "Add TVs in\nPebble app settings" : "Enable shortcuts in\nPebble app settings",
+         FONT_KEY_GOTHIC_18, GRect(10, 90, 180, 52), GColorWhite, GTextAlignmentCenter);
     return;
   }
   int first = selection >= VISIBLE_ROWS ? selection - VISIBLE_ROWS + 1 : 0;
@@ -197,6 +230,7 @@ static void draw(Layer *layer, GContext *ctx) {
   const char *hint = "";
   if (page == MEDIA) hint = "Hold SELECT: more · DOWN: mute";
   if (page == NAV) hint = "Hold UP/DOWN: L/R · SELECT: menu";
+  if (page == TVS) hint = "SELECT: control this TV";
   text(ctx, hint, FONT_KEY_GOTHIC_14, GRect(2, 188, 196, 16),
        GColorLightGray, GTextAlignmentCenter);
   text(ctx, feedback, FONT_KEY_GOTHIC_18_BOLD, GRect(8, 204, 184, 22),
@@ -252,6 +286,10 @@ static void next_command(void) {
 static void go(Page target) {
   page = target;
   selection = 0;
+  if (target == TVS) {
+    int index = tv_index(active_tv);
+    if (index >= 0) selection = index;
+  }
   touch_down = false;
   redraw();
 }
@@ -262,6 +300,7 @@ static void choose(Action action) {
     case OPEN_NAV: go(NAV); return;
     case OPEN_APPS: go(APPS); return;
     case OPEN_TV_MENU: go(TV_MENU); return;
+    case OPEN_TVS: go(TVS); return;
     default: break;
   }
   if (!bluetooth || !companion_ready) {
@@ -305,6 +344,59 @@ static void read_foreground(DictionaryIterator *inbox) {
   if (value && value->type == TUPLE_CSTRING) {
     snprintf(foreground, sizeof(foreground), "%s", value->value->cstring);
   }
+}
+
+static void read_tvs(const Tuple *value) {
+  if (!value || value->type != TUPLE_CSTRING || value->length >= 256) return;
+  if (value->length == 0) {
+    tv_count = 0;
+    active_tv = 0;
+    sync_tv_selection();
+    return;
+  }
+  char wire[256];
+  memcpy(wire, value->value, value->length);
+  wire[value->length] = '\0';
+  uint8_t ids[MAX_TVS];
+  char labels[MAX_TVS][MAX_LABEL_BYTES + 1];
+  unsigned count = 0;
+  char *part = wire;
+  while (*part) {
+    if (count == MAX_TVS) return;
+    char *separator = strchr(part, ':');
+    char *next = strchr(part, ';');
+    if (!separator || (next && separator > next) || separator == part) return;
+    *separator = '\0';
+    char *end;
+    long id = strtol(part, &end, 10);
+    if (*end || id < 1 || id > MAX_TVS) return;
+    char *label = separator + 1;
+    if (next) *next = '\0';
+    size_t label_length = strlen(label);
+    if (label_length == 0 || label_length > MAX_LABEL_BYTES) return;
+    for (unsigned i = 0; i < count; i++) if (ids[i] == id) return;
+    ids[count] = (uint8_t)id;
+    snprintf(labels[count], sizeof(labels[count]), "%s", label);
+    count++;
+    if (!next) break;
+    part = next + 1;
+  }
+  memcpy(tv_ids, ids, count * sizeof(ids[0]));
+  memcpy(tv_labels, labels, count * sizeof(labels[0]));
+  tv_count = count;
+  if (tv_index(active_tv) < 0) active_tv = count ? tv_ids[0] : 0;
+  sync_tv_selection();
+}
+
+static void read_active(const Tuple *value) {
+  if (!value || value->type != TUPLE_INT) return;
+  int32_t id = value->value->int32;
+  if (id < 0 || id > MAX_TVS) return;
+  uint8_t previous = active_tv;
+  active_tv = (uint8_t)id;
+  if (tv_count && tv_index(active_tv) < 0) active_tv = tv_ids[0];
+  if (active_tv != previous) sync_tv_selection();
+  else format_tvs();
 }
 
 static void read_shortcuts(const Tuple *value) {
@@ -353,6 +445,8 @@ static void receive(DictionaryIterator *inbox, void *context) {
   Tuple *order = dict_find(inbox, MESSAGE_KEY_Shortcuts);
   Tuple *id = dict_find(inbox, MESSAGE_KEY_RequestId);
   Tuple *result = dict_find(inbox, MESSAGE_KEY_Result);
+  Tuple *tvs = dict_find(inbox, MESSAGE_KEY_Tvs);
+  Tuple *active = dict_find(inbox, MESSAGE_KEY_ActiveTv);
   if (!bluetooth) return;
   if (reset) {
     reset_commands();
@@ -370,25 +464,29 @@ static void receive(DictionaryIterator *inbox, void *context) {
     read_foreground(inbox);
   }
   if (order) read_shortcuts(order);
+  if (tvs) read_tvs(tvs);
+  if (active) read_active(active);
 
   if (id && result && pending_id && id->value->int32 == pending_id) {
     Result code = result->value->int32;
     bool refresh = pending_action == REFRESH;
+    bool select = pending_action >= SELECT_TV_FIRST;
     cancel_timer(&command_timer);
     pending_id = 0;
-    if (code != ONLINE || refresh || connection != ASLEEP) connection = code;
+    if (!select && (code != ONLINE || refresh || connection != ASLEEP)) connection = code;
     if (refresh) read_foreground(inbox);
-    else if (pending_action == TV_HOME || pending_action >= LAUNCH_FIRST ||
-             code == UNREACHABLE || code == ADB_DOWN || code == TIMEOUT) {
+    else if (!select && (pending_action == TV_HOME || pending_action >= LAUNCH_FIRST ||
+             code == UNREACHABLE || code == ADB_DOWN || code == TIMEOUT)) {
       foreground[0] = '\0';
     }
     if (code == ONLINE || (refresh && code == ASLEEP)) {
-      feedback = refresh ? "Status updated" : "Command sent";
+      feedback = refresh ? "Status updated" : select ? "TV selected" : "Command sent";
       next_command();
     } else {
       queue_length = 0;
-      feedback = !refresh && (code == TIMEOUT || code == UNREACHABLE || code == INVALID ||
-                 code == REJECTED) ? "Result unknown" : "";
+      feedback = select ? "Could not select TV"
+        : (!refresh && (code == TIMEOUT || code == UNREACHABLE || code == INVALID ||
+           code == REJECTED) ? "Result unknown" : "");
     }
   }
   redraw();
@@ -501,7 +599,7 @@ int main(void) {
 #endif
   app_message_register_inbox_received(receive);
   app_message_register_outbox_failed(outbox_failed);
-  app_message_open(256, 64);
+  app_message_open(1024, 64);
   connection_service_subscribe((ConnectionHandlers){.pebble_app_connection_handler = connection_changed});
   window_stack_push(window, true);
   connection_changed(connection_service_peek_pebble_app_connection());
