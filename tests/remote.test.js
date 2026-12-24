@@ -361,8 +361,8 @@ test('watch exposes a full-bleed icon remote with header zones, popover and succ
   assert.match(source, /window_single_click_subscribe\(BUTTON_ID_UP, up_click\)/);
   assert.match(source, /window_single_click_subscribe\(BUTTON_ID_DOWN, down_click\)/);
   assert.doesNotMatch(source, /window_single_repeating_click_subscribe/);
-  assert.doesNotMatch(source, /window_long_click_subscribe\(BUTTON_ID_UP/);
-  assert.doesNotMatch(source, /window_long_click_subscribe\(BUTTON_ID_DOWN/);
+  assert.match(source, /window_long_click_subscribe\(BUTTON_ID_UP, VOLUME_HOLD_MS, up_hold, volume_release\)/);
+  assert.match(source, /window_long_click_subscribe\(BUTTON_ID_DOWN, VOLUME_HOLD_MS, down_hold, volume_release\)/);
   assert.match(source, /static void scroll_by/);
   assert.match(source, /static void snap_scroll/);
   assert.match(source, /TouchEvent_PositionUpdate/);
@@ -424,6 +424,23 @@ test('watch exposes a full-bleed icon remote with header zones, popover and succ
 });
 
 
+
+test('watch long-press UP/DOWN ramps volume while the key stays held', () => {
+  const source = fs.readFileSync(require.resolve('../src/c/shield-remote-pebble.c'), 'utf8');
+  assert.match(source, /#define VOLUME_HOLD_MS 500/);
+  assert.match(source, /#define VOLUME_REPEAT_MS 300/);
+  assert.match(source, /static void volume_repeat\(void \*context\) \{/);
+  assert.match(source, /if \(!pending_id && queue_length == 0 && bluetooth && companion_ready && connection != MISSING\) \{\s+choose\(volume_hold_action\);/);
+  assert.match(source, /volume_timer = app_timer_register\(VOLUME_REPEAT_MS, volume_repeat, NULL\);/);
+  assert.match(source, /static void up_hold\(ClickRecognizerRef recognizer, void \*context\) \{\s+volume_hold_start\(VOLUME_UP\);/);
+  assert.match(source, /static void down_hold\(ClickRecognizerRef recognizer, void \*context\) \{\s+volume_hold_start\(VOLUME_DOWN\);/);
+  assert.match(source, /static void volume_release\(ClickRecognizerRef recognizer, void \*context\) \{\s+stop_volume_repeat\(\);/);
+  assert.match(source, /static void volume_hold_start\(Action action\) \{\s+stop_volume_repeat\(\);\s+volume_hold_action = action;\s+choose\(action\);\s+volume_timer = app_timer_register\(VOLUME_REPEAT_MS, volume_repeat, NULL\);/);
+  assert.match(source, /static void stop_volume_repeat\(void\) \{[\s\S]*?app_timer_cancel\(volume_timer\)[\s\S]*?volume_hold_action = 0;/);
+  // Short clicks still switch stops / move menu selection.
+  assert.match(source, /window_single_click_subscribe\(BUTTON_ID_UP, up_click\)/);
+  assert.match(source, /window_single_click_subscribe\(BUTTON_ID_DOWN, down_click\)/);
+});
 
 test('accepts private IPv4 addresses and ports, rejecting malformed settings', () => {
   assert.equal(remote.config(legacy).tvs[0].port, 18081);

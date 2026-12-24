@@ -110,6 +110,8 @@ typedef struct {
 #define NOTICE_X ((SCREEN_W - NOTICE_W) / 2)
 #define NOTICE_Y ((VIEWPORT_H - NOTICE_H) / 2)
 #define NOTICE_MS 2200
+#define VOLUME_HOLD_MS 500
+#define VOLUME_REPEAT_MS 300
 
 static const Item MORE_ITEMS[] = {
   {"TVs", OPEN_TVS, ICON_TV}, {"Apps", OPEN_APPS, ICON_APPS},
@@ -152,6 +154,8 @@ static AppTimer *notice_timer;
 static bool notice_active;
 static char notice[64];
 static char displayed_status[64];
+static AppTimer *volume_timer;
+static Action volume_hold_action;
 
 static void redraw(void) {
   layer_mark_dirty(window_get_root_layer(window));
@@ -998,6 +1002,42 @@ static void vertical(int direction) {
 static void up_click(ClickRecognizerRef recognizer, void *context) { vertical(-1); }
 static void down_click(ClickRecognizerRef recognizer, void *context) { vertical(1); }
 
+static void stop_volume_repeat(void) {
+  if (volume_timer) app_timer_cancel(volume_timer);
+  volume_timer = NULL;
+  volume_hold_action = 0;
+}
+
+static void volume_repeat(void *context) {
+  volume_timer = NULL;
+  if (!volume_hold_action) return;
+  if (!pending_id && queue_length == 0 && bluetooth && companion_ready && connection != MISSING) {
+    choose(volume_hold_action);
+  }
+  if (volume_hold_action) {
+    volume_timer = app_timer_register(VOLUME_REPEAT_MS, volume_repeat, NULL);
+  }
+}
+
+static void volume_hold_start(Action action) {
+  stop_volume_repeat();
+  volume_hold_action = action;
+  choose(action);
+  volume_timer = app_timer_register(VOLUME_REPEAT_MS, volume_repeat, NULL);
+}
+
+static void up_hold(ClickRecognizerRef recognizer, void *context) {
+  volume_hold_start(VOLUME_UP);
+}
+
+static void down_hold(ClickRecognizerRef recognizer, void *context) {
+  volume_hold_start(VOLUME_DOWN);
+}
+
+static void volume_release(ClickRecognizerRef recognizer, void *context) {
+  stop_volume_repeat();
+}
+
 static void back_click(ClickRecognizerRef recognizer, void *context) {
   if (page == REMOTE) window_stack_pop(true);
   else if (page == MORE) go(REMOTE);
@@ -1009,6 +1049,8 @@ static void click_config(void *context) {
   window_single_click_subscribe(BUTTON_ID_DOWN, down_click);
   window_single_click_subscribe(BUTTON_ID_SELECT, select_click);
   window_single_click_subscribe(BUTTON_ID_BACK, back_click);
+  window_long_click_subscribe(BUTTON_ID_UP, VOLUME_HOLD_MS, up_hold, volume_release);
+  window_long_click_subscribe(BUTTON_ID_DOWN, VOLUME_HOLD_MS, down_hold, volume_release);
   window_long_click_subscribe(BUTTON_ID_SELECT, 500, select_hold, NULL);
 }
 
@@ -1087,6 +1129,7 @@ static void appear(Window *current) {
 
 static void disappear(Window *current) {
   touch_service_unsubscribe();
+  stop_volume_repeat();
   touch_down = false;
   touch_dragging = false;
   touch_moved = false;
@@ -1121,6 +1164,7 @@ int main(void) {
   cancel_timer(&hello_timer);
   if (notice_timer) app_timer_cancel(notice_timer);
   notice_timer = NULL;
+  stop_volume_repeat();
   reset_commands();
   layer_destroy(content_layer);
   window_destroy(window);

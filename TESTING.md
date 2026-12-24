@@ -93,3 +93,17 @@ The remote is now full-bleed with a fixed 48 px header: Back at top-left, the ac
 ![Top stop](docs/screenshots/media.png)
 ![Bottom stop](docs/screenshots/video.png)
 ![TV picker](docs/screenshots/tvs.png)
+
+## Hold physical UP/DOWN to repeat volume (v0.6.0), verified 2026-12-24
+
+Holding physical UP or DOWN now starts Volume + (KEYCODE 24) or Volume − (KEYCODE 25) after a 500 ms long-press threshold and repeats every 300 ms while held. Release cancels the repeat timer. Short presses still switch remote stops or move menu selection. Repeat steps are only issued when no command is in flight or queued, so a held key does not pile up volume steps after release.
+
+| Check | Result |
+| --- | --- |
+| `node --test` | 37 passed, including static checks for `VOLUME_HOLD_MS`, `VOLUME_REPEAT_MS`, the long-click subscriptions on UP/DOWN, the repeat timer/handler chain, the release cancel, and the unchanged short-click subscriptions. |
+| Build | `pebble build` produced `build/shield-remote-pebble.pbw` (v0.6.0) with Pebble Tool 5.3.0 / SDK 4.44 and no watchapp source warnings. |
+| Hold UP (emulator) | Holding UP for 1.6 s sent four `POST /api/key/24` requests to the active mock TV; the remote stayed on the same stop. |
+| Hold DOWN (emulator) | Holding DOWN for 1.6 s sent four `POST /api/key/25` requests; release stopped further requests. |
+| Short press (emulator) | A short DOWN press switched from the top to the bottom stop and sent no volume request; short-click handlers are unchanged. |
+| Watch rollout | Installed the v0.6.0 PBW on the Pebble Time 2 over the LAN Developer Connection; screenshot shows the remote running with `Living Room TV` and the existing settings preserved. |
+| Haptics/physical | Each acknowledged volume step goes through the existing success haptic path; the emulator cannot exercise the motor. Confirm continuous volume feel and pulse cadence on the physical watch. |
