@@ -7,7 +7,7 @@ typedef enum {
   HELLO = -1, REFRESH = 0, PLAY_PAUSE, VOLUME_UP, VOLUME_DOWN, MUTE,
   TV_UP, TV_DOWN, TV_LEFT, TV_RIGHT, TV_OK, TV_BACK, TV_HOME, REWIND, FAST_FORWARD,
   LAUNCH_FIRST = 101,
-  OPEN_MORE = 200, OPEN_NAV, OPEN_APPS, OPEN_TV_MENU, OPEN_TVS,
+  OPEN_MORE = 200, OPEN_NAV, OPEN_VIDEO, OPEN_APPS, OPEN_TVS,
   SELECT_TV_FIRST = 210
 } Action;
 
@@ -16,7 +16,7 @@ typedef enum {
   INVALID, TIMEOUT, REJECTED
 } Result;
 
-typedef enum { MEDIA, MORE, NAV, APPS, TV_MENU, TVS } Page;
+typedef enum { NAV, VIDEO, MORE, APPS, TVS } Page;
 
 typedef struct {
   GRect rect;
@@ -29,7 +29,7 @@ typedef struct {
   Action action;
 } Item;
 
-#define MAX_CONTROLS 9
+#define MAX_CONTROLS 10
 #define QUEUE_SIZE 5
 #define VISIBLE_ROWS 4
 #define MAX_APPS 12
@@ -38,10 +38,8 @@ typedef struct {
 #define MAX_TVS 8
 
 static const Item MORE_ITEMS[] = {
-  {"TV navigation", OPEN_NAV}, {"TVs", OPEN_TVS}, {"Apps", OPEN_APPS},
-  {"Refresh status", REFRESH}, {"Rewind", REWIND}, {"Fast forward", FAST_FORWARD},
+  {"TVs", OPEN_TVS}, {"Apps", OPEN_APPS}, {"Refresh status", REFRESH},
 };
-static const Item TV_ITEMS[] = {{"TV Back", TV_BACK}, {"TV Home", TV_HOME}};
 static uint8_t app_ids[MAX_APPS] = {1, 2, 3};
 static char app_labels[MAX_APPS][MAX_LABEL_BYTES + 1] = {"Kodi", "Netflix", "YouTube"};
 static unsigned app_count = 3;
@@ -54,6 +52,7 @@ static uint8_t active_tv;
 static Window *window;
 static Layer *surface;
 static Page page;
+static Page last_remote = NAV;
 static int selection;
 static char foreground[41];
 static const char *feedback = "";
@@ -132,10 +131,17 @@ static void control(GContext *ctx, Control button, bool highlighted) {
        highlighted ? GColorBlack : GColorWhite, GTextAlignmentCenter);
 }
 
+static void tab(GContext *ctx, GRect rect, const char *label, Action action, bool active) {
+  if (control_count < MAX_CONTROLS) controls[control_count++] = (Control){rect, label, action};
+  graphics_context_set_fill_color(ctx, active ? GColorLightGray : GColorOxfordBlue);
+  graphics_fill_rect(ctx, rect, 4, GCornersAll);
+  text(ctx, label, FONT_KEY_GOTHIC_14_BOLD, rect,
+       active ? GColorBlack : GColorWhite, GTextAlignmentCenter);
+}
+
 static int item_count(void) {
   switch (page) {
     case MORE: return ARRAY_LENGTH(MORE_ITEMS);
-    case TV_MENU: return ARRAY_LENGTH(TV_ITEMS);
     case APPS: return app_count;
     case TVS: return tv_count;
     default: return 0;
@@ -144,7 +150,6 @@ static int item_count(void) {
 
 static Item item_at(int index) {
   if (page == MORE) return MORE_ITEMS[index];
-  if (page == TV_MENU) return TV_ITEMS[index];
   if (page == TVS) return (Item){tv_display[index], SELECT_TV_FIRST + tv_ids[index] - 1};
   return (Item){app_labels[index], LAUNCH_FIRST + app_ids[index] - 1};
 }
@@ -152,9 +157,7 @@ static Item item_at(int index) {
 static const char *title(void) {
   switch (page) {
     case MORE: return "More controls";
-    case NAV: return "TV navigation";
     case APPS: return "Apps";
-    case TV_MENU: return "TV Back / Home";
     case TVS: return "Select TV";
     default: {
       int index = tv_index(active_tv);
@@ -163,46 +166,48 @@ static const char *title(void) {
   }
 }
 
-static void draw_media(GContext *ctx) {
-  const Control media[] = {
-    {GRect(12, 72, 176, 38), "Play / Pause", PLAY_PAUSE},
-    {GRect(12, 116, 85, 34), "Volume −", VOLUME_DOWN},
-    {GRect(103, 116, 85, 34), "Volume +", VOLUME_UP},
-    {GRect(12, 156, 85, 32), "Mute", MUTE},
-    {GRect(103, 156, 85, 32), "More", OPEN_MORE},
+static void draw_video(GContext *ctx) {
+  const Control video[] = {
+    {GRect(12, 68, 176, 30), "Play / Pause", PLAY_PAUSE},
+    {GRect(12, 102, 85, 28), "Rewind", REWIND},
+    {GRect(103, 102, 85, 28), "Forward", FAST_FORWARD},
+    {GRect(12, 134, 85, 28), "Volume −", VOLUME_DOWN},
+    {GRect(103, 134, 85, 28), "Volume +", VOLUME_UP},
+    {GRect(12, 166, 85, 26), "Mute", MUTE},
+    {GRect(103, 166, 85, 26), "Back", TV_BACK},
   };
-  for (unsigned i = 0; i < ARRAY_LENGTH(media); i++) control(ctx, media[i], i == 0);
+  for (unsigned i = 0; i < ARRAY_LENGTH(video); i++) control(ctx, video[i], false);
 }
 
 static void draw_navigation(GContext *ctx) {
   const Control nav[] = {
-    {GRect(71, 51, 58, 31), "Up", TV_UP},
-    {GRect(9, 86, 58, 31), "Left", TV_LEFT},
-    {GRect(71, 86, 58, 31), "OK", TV_OK},
-    {GRect(133, 86, 58, 31), "Right", TV_RIGHT},
-    {GRect(71, 121, 58, 31), "Down", TV_DOWN},
-    {GRect(9, 157, 85, 29), "TV Back", TV_BACK},
-    {GRect(106, 157, 85, 29), "TV Home", TV_HOME},
+    {GRect(71, 68, 58, 28), "Up", TV_UP},
+    {GRect(9, 98, 58, 30), "Left", TV_LEFT},
+    {GRect(71, 98, 58, 30), "OK", TV_OK},
+    {GRect(133, 98, 58, 30), "Right", TV_RIGHT},
+    {GRect(71, 130, 58, 28), "Down", TV_DOWN},
+    {GRect(12, 162, 85, 28), "Mute", MUTE},
+    {GRect(103, 162, 85, 28), "Back", TV_BACK},
   };
-  for (unsigned i = 0; i < ARRAY_LENGTH(nav); i++) control(ctx, nav[i], i == 2);
+  for (unsigned i = 0; i < ARRAY_LENGTH(nav); i++) control(ctx, nav[i], false);
 }
 
 static void draw_menu(GContext *ctx) {
   int count = item_count();
   if (count == 0) {
     text(ctx, page == TVS ? "Add TVs in\nPebble app settings" : "Enable shortcuts in\nPebble app settings",
-         FONT_KEY_GOTHIC_18, GRect(10, 90, 180, 52), GColorWhite, GTextAlignmentCenter);
+         FONT_KEY_GOTHIC_18, GRect(10, 96, 180, 52), GColorWhite, GTextAlignmentCenter);
     return;
   }
   int first = selection >= VISIBLE_ROWS ? selection - VISIBLE_ROWS + 1 : 0;
   for (int i = first; i < count && i < first + VISIBLE_ROWS; i++) {
     Item item = item_at(i);
-    control(ctx, (Control){GRect(12, 55 + (i - first) * 34, 176, 30),
+    control(ctx, (Control){GRect(12, 72 + (i - first) * 30, 176, 28),
                            item.label, item.action}, i == selection);
   }
   if (count > VISIBLE_ROWS) {
     graphics_context_set_fill_color(ctx, GColorLightGray);
-    graphics_fill_rect(ctx, GRect(192, 55 + first * 117 / (count - VISIBLE_ROWS), 2, 15),
+    graphics_fill_rect(ctx, GRect(192, 72 + first * 116 / (count - VISIBLE_ROWS), 2, 15),
                        0, GCornerNone);
   }
 }
@@ -211,29 +216,23 @@ static void draw(Layer *layer, GContext *ctx) {
   control_count = 0;
   graphics_context_set_fill_color(ctx, GColorBlack);
   graphics_fill_rect(ctx, layer_get_bounds(layer), 0, GCornerNone);
-  text(ctx, title(), FONT_KEY_GOTHIC_24_BOLD, GRect(8, 1, 184, 28),
+  text(ctx, title(), FONT_KEY_GOTHIC_24_BOLD, GRect(8, 0, 184, 26),
        GColorWhite, GTextAlignmentCenter);
   GColor status_color = connection == ONLINE && bluetooth ? GColorCeleste : GColorLightGray;
-  text(ctx, connection_text(), FONT_KEY_GOTHIC_18, GRect(8, 27, 184, 21),
+  text(ctx, connection_text(), FONT_KEY_GOTHIC_18, GRect(8, 25, 184, 21),
        status_color, GTextAlignmentCenter);
+  tab(ctx, GRect(0, 46, 100, 20), "Navigation", OPEN_NAV, page == NAV);
+  tab(ctx, GRect(100, 46, 100, 20), "Video", OPEN_VIDEO, page == VIDEO);
 
-  if (page == MEDIA) {
-    text(ctx, foreground[0] ? foreground : "Foreground app unavailable",
-         FONT_KEY_GOTHIC_14, GRect(9, 48, 182, 20), GColorLightGray, GTextAlignmentCenter);
-    draw_media(ctx);
-  } else if (page == NAV) {
+  if (page == NAV) {
     draw_navigation(ctx);
+  } else if (page == VIDEO) {
+    draw_video(ctx);
   } else {
     draw_menu(ctx);
   }
 
-  const char *hint = "";
-  if (page == MEDIA) hint = "Hold SELECT: more · DOWN: mute";
-  if (page == NAV) hint = "Hold UP/DOWN: L/R · SELECT: menu";
-  if (page == TVS) hint = "SELECT: control this TV";
-  text(ctx, hint, FONT_KEY_GOTHIC_14, GRect(2, 188, 196, 16),
-       GColorLightGray, GTextAlignmentCenter);
-  text(ctx, feedback, FONT_KEY_GOTHIC_18_BOLD, GRect(8, 204, 184, 22),
+  text(ctx, feedback, FONT_KEY_GOTHIC_18_BOLD, GRect(8, 196, 184, 26),
        GColorWhite, GTextAlignmentCenter);
 }
 
@@ -296,10 +295,13 @@ static void go(Page target) {
 
 static void choose(Action action) {
   switch (action) {
-    case OPEN_MORE: go(MORE); return;
+    case OPEN_MORE:
+      if (page == NAV || page == VIDEO) last_remote = page;
+      go(MORE);
+      return;
     case OPEN_NAV: go(NAV); return;
+    case OPEN_VIDEO: go(VIDEO); return;
     case OPEN_APPS: go(APPS); return;
-    case OPEN_TV_MENU: go(TV_MENU); return;
     case OPEN_TVS: go(TVS); return;
     default: break;
   }
@@ -502,19 +504,18 @@ static void outbox_failed(DictionaryIterator *outbox, AppMessageResult reason, v
 }
 
 static void select_click(ClickRecognizerRef recognizer, void *context) {
-  if (page == MEDIA) choose(PLAY_PAUSE);
-  else if (page == NAV) choose(TV_OK);
+  if (page == NAV) choose(TV_OK);
+  else if (page == VIDEO) choose(PLAY_PAUSE);
   else if (item_count()) choose(item_at(selection).action);
 }
 
 static void select_hold(ClickRecognizerRef recognizer, void *context) {
-  if (page == MEDIA) choose(OPEN_MORE);
-  else if (page == NAV) choose(OPEN_TV_MENU);
+  if (page == NAV || page == VIDEO) choose(OPEN_MORE);
 }
 
 static void vertical(int direction) {
-  if (page == MEDIA) choose(direction < 0 ? VOLUME_UP : VOLUME_DOWN);
-  else if (page == NAV) choose(direction < 0 ? TV_UP : TV_DOWN);
+  if (page == NAV) choose(direction < 0 ? TV_UP : TV_DOWN);
+  else if (page == VIDEO) choose(direction < 0 ? VOLUME_UP : VOLUME_DOWN);
   else {
     int count = item_count();
     if (count) selection = (selection + direction + count) % count;
@@ -531,13 +532,12 @@ static void up_hold(ClickRecognizerRef recognizer, void *context) {
 
 static void down_hold(ClickRecognizerRef recognizer, void *context) {
   if (page == NAV) choose(TV_RIGHT);
-  else if (page == MEDIA) choose(MUTE);
+  else if (page == VIDEO) choose(MUTE);
 }
 
 static void back_click(ClickRecognizerRef recognizer, void *context) {
-  if (page == MEDIA) window_stack_pop(true);
-  else if (page == TV_MENU) go(NAV);
-  else if (page == MORE) go(MEDIA);
+  if (page == NAV || page == VIDEO) window_stack_pop(true);
+  else if (page == MORE) go(last_remote);
   else go(MORE);
 }
 
@@ -559,11 +559,21 @@ static void touch(const TouchEvent *event, void *context) {
     touch_start = point;
     return;
   }
-  if (abs(point.x - touch_start.x) > 12 || abs(point.y - touch_start.y) > 12) {
-    touch_down = false;
+  if (event->type == TouchEvent_PositionUpdate) {
+    if (abs(point.x - touch_start.x) > 12 || abs(point.y - touch_start.y) > 12) touch_down = false;
+    return;
   }
-  if (event->type != TouchEvent_Liftoff || !touch_down) return;
+  if (event->type != TouchEvent_Liftoff) return;
+  bool tapped = touch_down;
   touch_down = false;
+  int dx = point.x - touch_start.x;
+  int dy = point.y - touch_start.y;
+  if (abs(dx) >= 30 && abs(dx) > abs(dy)) {
+    if (dx < 0 && page == NAV) go(VIDEO);
+    else if (dx > 0 && page == VIDEO) go(NAV);
+    return;
+  }
+  if (!tapped) return;
   for (unsigned i = 0; i < control_count; i++) {
     if (grect_contains_point(&controls[i].rect, &touch_start) &&
         grect_contains_point(&controls[i].rect, &point)) {

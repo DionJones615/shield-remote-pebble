@@ -1,6 +1,6 @@
 # Pebble TV Remote for Pebble Time 2
 
-Control one or more Android TV devices from your Pebble. Play or pause the foreground Android TV app, adjust volume, mute, navigate, launch your favorite apps, and pick which TV you are controlling from the watch. Requires the [TV Remote Android TV APK](https://github.com/Legvan/tv-remote#readme) running on each Android TV device and the official Pebble companion on your Android phone. Compatibility beyond the tested configuration is not yet established. This fork adds multiple TVs with an on-watch TV picker.
+Control one or more Android TV devices from your Pebble. The watch has two remote screens: **Navigation** (four arrows, central OK, Mute, TV Back) and **Video** (Play/Pause, Rewind, Forward, Volume, Mute, TV Back). Launch your favorite apps and pick which TV you are controlling from the watch. Requires the [TV Remote Android TV APK](https://github.com/Legvan/tv-remote#readme) running on each Android TV device and the official Pebble companion on your Android phone. Compatibility beyond the tested configuration is not yet established. This fork adds multiple TVs with an on-watch TV picker.
 
 ## Install and pair
 
@@ -15,11 +15,12 @@ The phone and Android TV devices need to be on the same trusted LAN or on truste
 
 | Screen | Watch buttons | Touch |
 | --- | --- | --- |
-| Media | SELECT plays/pauses. UP/DOWN change volume. Hold DOWN to mute/unmute. Hold SELECT for More. BACK leaves the watchapp. | Tap any labeled control. |
-| More / Apps / TVs | UP/DOWN move through the list. SELECT activates the highlighted item (on **TVs**, makes the highlighted TV active). BACK returns to the previous screen. | Tap a visible row. Use the buttons to reach rows beyond the visible list. |
-| TV navigation | UP/DOWN send D-pad Up/Down. Hold UP/DOWN for Left/Right. SELECT sends OK. Hold SELECT for TV Back/Home, then select an action. Watch BACK returns to More. | Tap a direction, OK, TV Back, or TV Home. |
+| Navigation | SELECT sends TV OK. UP/DOWN send TV Up/Down; hold UP/DOWN for Left/Right. Hold SELECT for More. BACK leaves the watchapp. | Tap Up, Down, Left, Right, OK, Mute or Back. |
+| Video | SELECT plays/pauses. UP/DOWN change volume. Hold DOWN toggles mute. Hold SELECT for More. BACK leaves the watchapp. | Tap Play/Pause, Rewind, Forward, Volume −, Volume +, Mute or Back. |
+| Screen tabs | Swipe: from Navigation swipe left for Video; from Video swipe right for Navigation. | Tap **Navigation** or **Video** in the header. |
+| More / Apps / TVs | UP/DOWN move through the list. SELECT activates the highlighted item (on **TVs**, makes the highlighted TV active). BACK returns to the previous screen; More returns to the remote screen you left. | Tap a visible row. Use the buttons to reach rows beyond the visible list. |
 
-A hold lasts about half a second. Each tap or hold requests one command. **Command sent** means TV Remote acknowledged the request. **TV selected** means the newly active TV answered its status probe; if it cannot be reached the status line reports why and you can pick another TV. **Result unknown** means the command could already have reached the Android TV device, so check the TV before pressing a toggle again. Rewind and fast forward send Android keycodes that individual apps can interpret differently. The watchapp has no power shortcut.
+A hold lasts about half a second. Each tap or hold requests one command. The on-screen **Back** buttons send TV Back; the watch's physical BACK button leaves the watchapp. **Command sent** means TV Remote acknowledged the request. **TV selected** means the newly active TV answered its status probe; if it cannot be reached the status line reports why and you can pick another TV. **Result unknown** means the command could already have reached the Android TV device, so check the TV before pressing a toggle again. Rewind and Forward send Android keycodes that individual apps can interpret differently. The watchapp has no power shortcut.
 
 ## Build on Fedora
 
@@ -90,14 +91,17 @@ Add both fixture address/port pairs in the settings window and pick one as the a
 | Android TV asleep, TV Remote stopped, or Wi-Fi unavailable | Expect display-off or a clear reachability/error state. Repeat after restoring access. |
 | Bluetooth disconnected and reconnected | Expect phone-disconnected feedback. Reconnect and verify that a new press works without replaying older presses. |
 | Alternative TV Remote port | Point settings at the configured HTTP port and confirm the startup probe and a media command. |
-| TVs | Add three TVs in settings and switch the active TV from More → TVs. Confirm each TV's name appears on the media screen, that its state probe and a media command reach only that TV, and that the choice survives an app restart. |
+| TVs | Add three TVs in settings and switch the active TV from More → TVs. Confirm each TV's name appears in the remote-screen header, that its state probe and a media command reach only that TV, and that the choice survives an app restart. |
+| Remote screens | Confirm the Navigation screen sends the four arrows, OK, Mute and TV Back from the watch; confirm the Video screen sends Play/Pause, Rewind, Forward, Volume −/+, Mute and TV Back. Tap the Navigation and Video header labels and swipe between the two screens. |
+| More | Hold SELECT from either remote screen; confirm TVs, Apps and Refresh status are listed and BACK returns to the screen you left. |
 | TV names and more than four TVs | Add long names and more than four TVs; confirm the picker scrolls, long names truncate on the watch, and the active row is marked `*`. |
 
 ### Results and release
 
 See [TESTING.md](TESTING.md) for recorded SDK/emulator evidence and the scope that still requires the physical Android TV, watch, and phone.
 
-![Media screen](docs/screenshots/media.png)
+![Navigation screen](docs/screenshots/media.png)
+![Video screen](docs/screenshots/video.png)
 ![TV picker](docs/screenshots/tvs.png)
 
 For Appstore submission, use the compiled PBW, the existing UUID in `package.json`, and the conservative draft in [docs/store/listing.md](docs/store/listing.md). Include an Emery screen capture and set the listing category appropriate to remote controls. [Pebble Appstore publishing guide](https://developer.repebble.com/guides/appstore-publishing/)

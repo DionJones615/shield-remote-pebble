@@ -291,6 +291,32 @@ test('watch protocol has bounded TV storage, parsers and an enlarged AppMessage 
   assert.ok(keys.includes('Tvs') && keys.includes('ActiveTv'));
 });
 
+test('watch exposes the Navigation and Video remote screens with a header switcher', () => {
+  const source = fs.readFileSync(require.resolve('../src/c/shield-remote-pebble.c'), 'utf8');
+  assert.match(source, /typedef enum \{ NAV, VIDEO, MORE, APPS, TVS \} Page;/);
+  assert.match(source, /tab\(ctx, GRect\(0, 46, 100, 20\), "Navigation", OPEN_NAV, page == NAV\)/);
+  assert.match(source, /tab\(ctx, GRect\(100, 46, 100, 20\), "Video", OPEN_VIDEO, page == VIDEO\)/);
+  const navigation = source.slice(source.indexOf('static void draw_navigation'), source.indexOf('static void draw_menu'));
+  assert.match(navigation, /"Up", TV_UP/);
+  assert.match(navigation, /"Down", TV_DOWN/);
+  assert.match(navigation, /"Left", TV_LEFT/);
+  assert.match(navigation, /"Right", TV_RIGHT/);
+  assert.match(navigation, /"OK", TV_OK/);
+  assert.match(navigation, /"Mute", MUTE/);
+  assert.match(navigation, /"Back", TV_BACK/);
+  const video = source.slice(source.indexOf('static void draw_video'), source.indexOf('static void draw_navigation'));
+  assert.match(video, /"Play \/ Pause", PLAY_PAUSE/);
+  assert.match(video, /"Rewind", REWIND/);
+  assert.match(video, /"Forward", FAST_FORWARD/);
+  assert.match(video, /"Volume −", VOLUME_DOWN/);
+  assert.match(video, /"Volume \+", VOLUME_UP/);
+  assert.match(video, /"Mute", MUTE/);
+  assert.match(video, /"Back", TV_BACK/);
+  assert.match(source, /TouchEvent_PositionUpdate/);
+  assert.match(source, /if \(abs\(dx\) >= 30 && abs\(dx\) > abs\(dy\)\)/);
+  assert.doesNotMatch(source, /TV_MENU/);
+});
+
 test('accepts private IPv4 addresses and ports, rejecting malformed settings', () => {
   assert.equal(remote.config(legacy).tvs[0].port, 18081);
   for (const host of ['8.8.8.8', '127.0.0.1', '192.168.01.2', 'shield.local', 'http://10.1.1.2']) {

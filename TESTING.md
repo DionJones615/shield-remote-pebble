@@ -39,3 +39,20 @@ Not yet verified: physical Pebble Time 2 with the real phone and three Android T
 
 ![Media screen](docs/screenshots/media.png)
 ![TV picker](docs/screenshots/tvs.png)
+
+## Two remote screens (v0.3.1), verified 2026-12-24
+
+The remote UI was reworked at the request of the watch owner: **Navigation** is now the default screen (Up/Left/OK/Right/Down, Mute, TV Back) and **Video** carries playback and volume (Play/Pause, Rewind, Forward, Volume −/+, Mute, TV Back). The header has tappable **Navigation** and **Video** labels, with horizontal swipe between them. More now lists TVs, Apps and Refresh status.
+
+| Check | Result |
+| --- | --- |
+| `node --test` | 34 passed, including a static check of both screens, their actions, the header tabs and swipe handling. |
+| Build | `pebble build` produced `build/shield-remote-pebble.pbw` (v0.3.1) with Pebble Tool 5.3.0 / SDK 4.44. |
+| Navigation screen (emulator) | App opens on **Navigation**: title **Master bedroom**, **TV Remote ready**, tabs **Navigation** (active) / **Video**, Up/Left/OK/Right/Down, Mute, Back. Physical SELECT sent `POST /api/key/23`; UP sent 19, DOWN sent 20, hold UP sent 21 (Left), hold DOWN sent 22 (Right) to the active TV only. |
+| More (emulator) | Hold SELECT opened **More controls** with TVs, Apps and Refresh status; BACK returned to Navigation. |
+| Video screen (emulator) | Layout checked with a temporary build that opened on Video (the emulator has no touch injection, so the tab/swipe path itself is not reachable headlessly): Play/Pause, Rewind, Forward, Volume −, Volume +, Mute, Back, with the Video tab active. Physical SELECT sent 85, UP 24, DOWN 25, hold DOWN 164 to the active TV. The temporary start-on-Video change was reverted; the final build starts on Navigation. |
+| Touch | Tappable buttons, header tabs and swipes were unit-tested at source level only; the emulator cannot inject Time 2 touch events. Verify on the physical watch. |
+
+![Navigation screen](docs/screenshots/media.png)
+![Video screen](docs/screenshots/video.png)
+![TV picker](docs/screenshots/tvs.png)
